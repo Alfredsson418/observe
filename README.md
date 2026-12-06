@@ -1,4 +1,6 @@
-<h3 align="center">observe is a lightweight terminal UI packet capturing tool written in Go.</h3>
+<h3 align="center">observe is a terminal network analyzer written in Go: capture and inspect packets, see which programs and hosts are talking, and map the network around you.</h3>
+
+<p align="center">On request it also discovers quiet hosts and scans their ports.</p>
 
 <br>
 

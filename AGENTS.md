@@ -1,8 +1,10 @@
 # AGENTS.md
 
-observe is a terminal UI for packet capture, written in Go. It captures live
-traffic with libpcap (via gopacket) or reads pcap files, and shows packets in a
-Bubble Tea interface.
+observe is a terminal network analyzer, written in Go. It captures live
+traffic with libpcap (via gopacket) or reads pcap files, and shows it in a
+Bubble Tea interface: the packets, the programs and hosts talking, and a map
+of the network. Everything is passive except what the user starts on the
+Map tab (port scans, finding quiet hosts), which sends packets.
 
 ## Commands
 

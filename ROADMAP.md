@@ -106,3 +106,48 @@ how many times. Alerts are:
   `totals` for counts over time. Thresholds go in `globals.go`, or in the
   settings file if users will want to tune them.
 - Rows coloured by how serious the alert is.
+
+## 6. Hop count
+
+**What for:** to see how far away a remote host is without sending anything.
+
+**Shows:** "about 12 hops away" for a remote host in the Map tab's panel
+and in its host popup.
+
+**How:**
+- Remote hosts almost always start the IP TTL (IPv6: hop limit) at 64, 128
+  or 255. The next one up, minus the TTL that arrived, is the number of
+  routers in between.
+- `Packet.TTL` already holds it. Keep each host's smallest hop count in
+  `totals`, from packets it sent. Packets this machine
+  sends say nothing, so skip them.
+- Passive, so it works in files too.
+
+## 7. Trace route
+
+**What for:** to see the routers between the gateway and a remote host,
+and where on that path delay starts or packets stop.
+
+**Shows:** a "Trace route" row in the host popup. The hops are drawn on the
+map as a chain from the gateway to the host, inside the Internet frame, and
+listed in the popup with each hop's address, name and round-trip time. A
+hop that doesn't answer shows as `*`. The trace starts only when asked,
+behind the same warning as the port scan (`scanWarning`).
+
+**How:**
+- Send UDP probes (later, TCP SYN to a port the host is known to accept)
+  with a rising TTL, set on an ordinary socket with
+  `syscall.SetsockoptInt`. This needs no extra privileges and no new
+  dependency. Run it in the background like a port scan: put the probing in
+  `scan` (`StartTrace`), and the drawing and keys in the UI.
+- Read the answers from the capture: ICMP "time exceeded" from each router
+  and "port unreachable" from the host. Each quotes the probe's IP and UDP
+  headers, so the quoted ports say which trace a reply belongs to. `drain` hands
+  ICMP replies to the running trace. Live captures only.
+- Keep the destination port and the source port fixed for all probes of
+  one trace (Paris traceroute), so load balancers don't send them down
+  different paths. The ports then can't tell probes apart, so send one
+  probe at a time: a reply belongs to the probe waiting for it.
+- Settings under `scan`: the most hops (`trace_max_hops`, e.g. 30), the
+  wait per hop, and the probes per hop, each with its default in
+  `default.jsonc`.
