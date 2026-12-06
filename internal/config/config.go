@@ -16,6 +16,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -72,10 +73,18 @@ func (r Rule) What() string {
 	return fmt.Sprintf("port %d", r.Port)
 }
 
+// Known lists the ids the settings file may use that the UI defines, for
+// Validate: the classes of traffic and the packet list's columns.
+type Known struct {
+	Classes []string
+	Columns []string
+}
+
 // Config is the whole settings file.
 type Config struct {
 	Colours   bool              `json:"colours"`      // colour rows at all
 	Hostnames bool              `json:"hostnames"`    // show learned names instead of addresses
+	Columns   []string          `json:"columns"`      // the packet list's columns, by id, in order
 	Classes   map[string]Class  `json:"classes"`      // by class id, e.g. "tcp_reset"
 	Palette   []PaletteColour   `json:"palette"`      // colours rules can use
 	Rules     []Rule            `json:"colour_rules"` // first match wins
@@ -137,8 +146,8 @@ func sudoUser() *user.User {
 // and reports created as true; if that write fails it
 // still returns the defaults, along with the error. It returns an error,
 // naming the file and line where possible, if the file can't be read, isn't
-// valid JSON, has unknown settings, or fails Validate with classIDs.
-func Load(path string, classIDs []string) (cfg Config, created bool, err error) {
+// valid JSON, has unknown settings, or fails Validate with known.
+func Load(path string, known Known) (cfg Config, created bool, err error) {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return Default(), true, Save(path, Default())
@@ -158,7 +167,7 @@ func Load(path string, classIDs []string) (cfg Config, created bool, err error) 
 	if err := dec.Decode(&cfg); err != nil {
 		return Config{}, false, fmt.Errorf("%s%s: %w", path, lineOf(plain, err), err)
 	}
-	if err := cfg.Validate(classIDs); err != nil {
+	if err := cfg.Validate(known); err != nil {
 		return Config{}, false, fmt.Errorf("%s: %w", path, err)
 	}
 	return cfg, false, nil
@@ -211,21 +220,34 @@ func (c Colour) check(what string) error {
 }
 
 // Validate checks c for mistakes a user could make when editing the file:
-// classes not in classIDs, bad colour values, an empty or ambiguous palette,
+// classes not in known.Classes, columns not in known.Columns (or none, or
+// one twice), bad colour values, an empty or ambiguous palette,
 // and colour rules that don't have exactly one of port, protocol and
 // process, have a bad port or protocol name, repeat an earlier rule, or use
 // a colour name not in the palette. It returns the first problem found, or nil.
-func (c Config) Validate(classIDs []string) error {
-	known := map[string]bool{}
-	for _, id := range classIDs {
-		known[id] = true
+func (c Config) Validate(known Known) error {
+	isClass := map[string]bool{}
+	for _, id := range known.Classes {
+		isClass[id] = true
 	}
 	for id, cl := range c.Classes {
-		if !known[id] {
-			return fmt.Errorf("unknown class %q in classes; known classes are %v", id, classIDs)
+		if !isClass[id] {
+			return fmt.Errorf("unknown class %q in classes; known classes are %v", id, known.Classes)
 		}
 		if err := cl.check("class " + id); err != nil {
 			return err
+		}
+	}
+
+	if len(c.Columns) == 0 {
+		return fmt.Errorf("columns: list at least one column; known columns are %v", known.Columns)
+	}
+	for i, id := range c.Columns {
+		switch {
+		case !slices.Contains(known.Columns, id):
+			return fmt.Errorf("columns: unknown column %q; known columns are %v", id, known.Columns)
+		case slices.Contains(c.Columns[:i], id):
+			return fmt.Errorf("columns: %q is listed twice", id)
 		}
 	}
 

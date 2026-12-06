@@ -22,6 +22,16 @@ const filterSnaplen = 262144
 // and TLS Client Hellos; beyond it the oldest are forgotten.
 const maxHosts = 50000
 
+// maxFlows is how many TCP connection directions a capture follows to find
+// problems; beyond it the oldest are forgotten.
+const maxFlows = 50000
+
+// outOfOrderTime is how soon after newer data a segment with older data
+// must come to count as out of order rather than a retransmission. A
+// retransmission waits at least a round trip; reordering in the network
+// takes much less.
+const outOfOrderTime = 3 * time.Millisecond
+
 // ServicesPath is the usual place of the services database, services(5),
 // which names ports.
 const ServicesPath = "/etc/services"

@@ -131,14 +131,7 @@ func (m *Model) refreshProcesses() {
 		}
 	}
 
-	// Same colours as the packet list, its own columns, rows and cursor.
-	l := m.list
-	l.cols, l.rows, l.focused = procColumns(m.width), nil, true
-	l.cursor, l.offset = m.procList.cursor, m.procList.offset
-	l.SetHeight(max(m.height-3, 3))
-	l.SetRows(rows)
-	l.SetCursor(cursor)
-	m.procList = l
+	m.procList = m.tableList(m.procList, procColumns(m.width), rows, cursor)
 }
 
 // pidText describes the process ids in pids for the PID column: the id if
@@ -165,7 +158,7 @@ func (m Model) openProcesses() (tea.Model, tea.Cmd) {
 }
 
 // handleProcessesKey applies key press msg to the process view: p or esc
-// goes back to the packets, enter shows the highlighted program's packets
+// goes back to the packets, t switches to the conversations view, enter shows the highlighted program's packets
 // (as a display filter), q and b leave as in the packet view, s stops the
 // capture, and movement keys move the highlight. It returns the next model
 // and command.
@@ -175,6 +168,8 @@ func (m Model) handleProcessesKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "p", "esc":
 		m.mode = modeNormal
 		return m, nil
+	case "t":
+		return m.openConversations()
 	case "q":
 		return m.leave(quit)
 	case "b":
@@ -223,6 +218,7 @@ func (m Model) processesHelp() string {
 	if m.back != nil {
 		items = append(items, helpItem{"b setup", 0})
 	}
-	items = append(items, helpItem{"esc packets", 0}, helpItem{"enter show its packets", 1}, helpItem{"↑/↓ select", 2})
+	items = append(items, helpItem{"esc packets", 0}, helpItem{"enter show its packets", 1}, helpItem{"↑/↓ select", 2},
+		helpItem{"t conversations", 3})
 	return fitHelp(items, m.width)
 }

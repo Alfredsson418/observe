@@ -81,7 +81,7 @@ func stripANSI(s string) string {
 func TestWayOutAlwaysShown(t *testing.T) {
 	back := func() tea.Model { return NewSetup(testDevices, nil, nil) }
 	for _, width := range []int{50, 80, 100, 120, 200} {
-		for _, keys := range [][]string{nil, {"s"}, {"s", "esc"}, {"enter"}, {"enter", "tab"}, {"o"}} {
+		for _, keys := range [][]string{nil, {"s"}, {"s", "esc"}, {"enter"}, {"enter", "tab"}, {"o"}, {"t"}} {
 			m, _ := stoppable(t, 3, back)
 			m = send(m, tea.WindowSizeMsg{Width: width, Height: 24})
 			for _, k := range keys {

@@ -96,7 +96,7 @@ func loadPrefs(path string) *ui.Prefs {
 			fail(err)
 		}
 	}
-	cfg, created, err := config.Load(path, ui.ClassIDs())
+	cfg, created, err := config.Load(path, ui.KnownIDs())
 	switch {
 	case created && err != nil:
 		fmt.Fprintln(os.Stderr, "observe: using the default settings; couldn't save them:", err)

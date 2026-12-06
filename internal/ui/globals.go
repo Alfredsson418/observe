@@ -28,6 +28,9 @@ const (
 	wheelLines = 3
 	// rateWindow is how many seconds the process view's rates average over.
 	rateWindow = 5
+	// maxConversations is how many connections the conversations view
+	// keeps; beyond it the least recently active is forgotten.
+	maxConversations = 10000
 )
 
 // The UI's own colours, as ANSI 256-colour numbers. Each is used by several

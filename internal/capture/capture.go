@@ -33,6 +33,9 @@ type Packet struct {
 	SrcHost    string // name learned for the source address (DNS, TLS); "" if none
 	DstHost    string // name learned for the destination address; "" if none
 	ServerName string // server name a TLS Client Hello asks for; "" otherwise
+	TTL        uint8  // IPv4 TTL or IPv6 hop limit; 0 if not IP
+	Flags      string // TCP flags, e.g. "SYN,ACK"; "" if not TCP
+	Problem    string // TCP problem found, e.g. "Retransmission" (see tcpcheck.go); "" if none
 	Class      Class  // what kind of traffic this is, for colouring
 	Info       string
 	Data       []byte // captured bytes (may be shorter than Length)
@@ -63,6 +66,7 @@ type Source struct {
 	procs  ProcessFinder
 	keep   *DisplayFilter   // the part of the filter the kernel can't apply; nil keeps all
 	hosts  *hostTable       // names learned from the traffic, for SrcHost and DstHost
+	tcp    *tcpTracker      // follows TCP connections to find problems
 	stored map[int]procInfo // a file's packet processes, by packet number from 0; nil if none
 
 	handle *pcap.Handle
@@ -102,7 +106,7 @@ func OpenFile(path, filter string, opt Options) (*Source, error) {
 	}
 	// A damaged comment section only costs the processes, not the file.
 	stored, _ := readProcesses(path)
-	s := &Source{name: path, filter: filter, file: true, names: opt.Names, procs: opt.Processes, stored: stored, hosts: newHostTable(), handle: h, link: h.LinkType(), done: make(chan struct{})}
+	s := &Source{name: path, filter: filter, file: true, names: opt.Names, procs: opt.Processes, stored: stored, hosts: newHostTable(), tcp: newTCPTracker(), handle: h, link: h.LinkType(), done: make(chan struct{})}
 	if err := s.setFilter(filter); err != nil {
 		h.Close()
 		return nil, err
@@ -133,7 +137,7 @@ func Open(iface, filter string, opt Options) (*Source, error) {
 		}
 		return nil, errors.New(msg)
 	}
-	s := &Source{name: iface, filter: filter, names: opt.Names, procs: opt.Processes, hosts: newHostTable(), handle: h, link: h.LinkType(), done: make(chan struct{})}
+	s := &Source{name: iface, filter: filter, names: opt.Names, procs: opt.Processes, hosts: newHostTable(), tcp: newTCPTracker(), handle: h, link: h.LinkType(), done: make(chan struct{})}
 	if err := s.setFilter(filter); err != nil {
 		h.Close()
 		return nil, err
@@ -142,8 +146,8 @@ func Open(iface, filter string, opt Options) (*Source, error) {
 }
 
 // setFilter applies the capture filter filter ("" for none). Plain BPF goes
-// to the kernel as it is. A filter with process or pid terms is checked by
-// Run on each packet, after the kernel has dropped what the filter's plain
+// to the kernel as it is. A filter with process, pid or problem terms is
+// checked by Run on each packet, after the kernel has dropped what the filter's plain
 // BPF parts rule out. It returns an error, for showing to the user, if the
 // filter doesn't compile, or filters by process when s can't tell
 // processes.
@@ -158,11 +162,11 @@ func (s *Source) setFilter(filter string) error {
 		s.keep = f
 		return nil
 	}
+	if f.NeedsProcesses() && !s.HasProcesses() {
+		return errors.New("can't filter by process here: only live captures and files saved with processes know them")
+	}
 	kernel := filter
-	if f.NeedsProcesses() {
-		if !s.HasProcesses() {
-			return errors.New("can't filter by process here: only live captures and files saved with processes know them")
-		}
+	if f.root.userspace() {
 		s.keep, kernel = f, f.root.kernel()
 	}
 	if kernel == "" {
@@ -219,6 +223,7 @@ func (s *Source) Run(out chan<- Packet) {
 		}
 		read++
 		s.hosts.observe(&p, pkt) // also from packets the filter drops
+		s.tcp.check(&p, pkt)     // likewise, to follow whole connections
 		if !s.keep.Match(p) {
 			continue
 		}

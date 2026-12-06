@@ -20,6 +20,7 @@ const (
 	ClassTCP                     // plain TCP data and ACKs
 	ClassTCPControl              // connection setup or teardown (SYN or FIN)
 	ClassTCPReset                // connection reset (RST)
+	ClassTCPProblem              // a TCP problem, e.g. a retransmission (set by tcpTracker)
 	ClassTLS                     // TCP on a TLS port, e.g. HTTPS
 	ClassHTTP                    // TCP on an HTTP port
 	ClassUDP                     // UDP other than DNS
@@ -77,8 +78,8 @@ func classify(p *Packet, pkt gopacket.Packet) Class {
 	return ClassOther
 }
 
-// summarize fills in p's list columns (Src, Dst, Proto, Transport and Info),
-// its TCP/UDP ports and its Class from pkt, the decoded form of p.Data,
+// summarize fills in p's list columns (Src, Dst, Proto, Transport, Info,
+// TTL and Flags), its TCP/UDP ports and its Class from pkt, the decoded form of p.Data,
 // naming ports with names. Each layer it recognizes overrides the less
 // specific one before it, so a DNS packet ends up as "DNS" rather than "UDP"
 // or "IPv4". It changes p in place and returns nothing.
@@ -93,10 +94,12 @@ func summarize(p *Packet, pkt gopacket.Packet, names *PortNames) {
 	switch nl := pkt.NetworkLayer().(type) {
 	case *layers.IPv4:
 		srcIP, dstIP = nl.SrcIP, nl.DstIP
+		p.TTL = nl.TTL
 		p.Proto = "IPv4"
 		p.Info = nl.Protocol.String()
 	case *layers.IPv6:
 		srcIP, dstIP = nl.SrcIP, nl.DstIP
+		p.TTL = nl.HopLimit
 		p.Proto = "IPv6"
 		p.Info = nl.NextHeader.String()
 	}
@@ -118,6 +121,7 @@ func summarize(p *Packet, pkt gopacket.Packet, names *PortNames) {
 	switch tl := pkt.TransportLayer().(type) {
 	case *layers.TCP:
 		p.Proto, p.Transport = "TCP", "TCP"
+		p.Flags = tcpFlags(tl)
 		p.SrcPort, p.DstPort = uint16(tl.SrcPort), uint16(tl.DstPort)
 		if n := names.Conversation(uint16(tl.SrcPort), uint16(tl.DstPort), "tcp"); n != "" {
 			p.Proto = n
@@ -210,7 +214,8 @@ func dnsInfo(d *layers.DNS) string {
 }
 
 // Details decodes p.Data again and returns a multi-line description for the
-// detail pane: a frame header line and the process, if known, then each
+// detail pane: a frame header line, the process, host names and TCP
+// problem when known, then each
 // protocol layer with its main
 // fields, then any decode error. It never fails; bytes it can't decode are
 // reported in the text.
@@ -224,6 +229,9 @@ func (p Packet) Details() string {
 	}
 	if p.SrcHost != "" || p.DstHost != "" {
 		fmt.Fprintf(&b, "Hosts: %s → %s\n", cmp.Or(p.SrcHost, "?"), cmp.Or(p.DstHost, "?"))
+	}
+	if p.Problem != "" {
+		fmt.Fprintf(&b, "TCP problem: %s\n", p.Problem)
 	}
 
 	for _, l := range pkt.Layers() {

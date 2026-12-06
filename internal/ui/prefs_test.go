@@ -74,7 +74,7 @@ func TestSettingsSavedOnClose(t *testing.T) {
 	if !saved || !strings.Contains(lastLine(m), "settings saved to") {
 		t.Fatalf("closing after a change should save and say so: %q", lastLine(m))
 	}
-	cfg, created, err := config.Load(path, ClassIDs())
+	cfg, created, err := config.Load(path, KnownIDs())
 	if err != nil || created {
 		t.Fatalf("created=%v err=%v", created, err)
 	}
@@ -96,7 +96,7 @@ func TestSettingsSaveFailure(t *testing.T) {
 	prefs := &Prefs{Config: config.Default(), Path: path}
 	m := withPrefs(t, prefs)
 
-	m = send(m, key("o"), down, down, key(" ")) // switch colours off
+	m = send(toRow(t, send(m, key("o")), optColours), key(" ")) // switch colours off
 	m, saved := closeAndSave(t, m)
 	if !saved || !strings.Contains(lastLine(m), "settings not saved") {
 		t.Fatalf("a failed save should be reported: %q", lastLine(m))

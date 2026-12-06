@@ -8,9 +8,12 @@ import (
 	"testing"
 )
 
-// ids is the class list the tests validate against; it matches the ui
-// package's classes.
-var ids = []string{"tcp", "tls", "http", "tcp_control", "tcp_reset", "udp", "dns", "icmp", "icmp_error", "arp", "malformed"}
+// ids are the class and column ids the tests validate against; they match
+// the ui package's.
+var ids = Known{
+	Classes: []string{"tcp", "tls", "http", "tcp_control", "tcp_reset", "tcp_problem", "udp", "dns", "icmp", "icmp_error", "arp", "malformed"},
+	Columns: []string{"no", "time", "source", "destination", "proto", "process", "length", "captured", "ttl", "flags", "problem", "info"},
+}
 
 // TestDefaultIsValid checks that default.jsonc parses, passes validation and
 // has an entry for every class.
@@ -19,7 +22,7 @@ func TestDefaultIsValid(t *testing.T) {
 	if err := d.Validate(ids); err != nil {
 		t.Fatal(err)
 	}
-	for _, id := range ids {
+	for _, id := range ids.Classes {
 		if _, ok := d.Classes[id]; !ok {
 			t.Errorf("default.jsonc has no entry for class %q", id)
 		}
@@ -123,6 +126,9 @@ func TestLoadErrors(t *testing.T) {
 		{"repeated port", `{"colour_rules": [{"port": 80, "colour": "red"}, {"port": 80, "colour": "blue"}]}`, "listed twice"},
 		{"repeated protocol", `{"colour_rules": [{"protocol": "SSH", "colour": "red"}, {"protocol": "ssh", "colour": "blue"}]}`, "listed twice"},
 		{"unknown colour", `{"colour_rules": [{"port": 80, "colour": "mauve"}]}`, `"mauve", which is not in palette`},
+		{"no columns", `{"columns": []}`, "at least one column"},
+		{"unknown column", `{"columns": ["no", "size"]}`, `unknown column "size"`},
+		{"repeated column", `{"columns": ["info", "no", "info"]}`, `"info" is listed twice`},
 	}
 	for _, tt := range tests {
 		path := writeFile(t, tt.body)
@@ -144,6 +150,7 @@ func TestSaveRoundTrip(t *testing.T) {
 	path := filepath.Join(dir, "config.jsonc")
 	cfg := Default()
 	cfg.Colours = false
+	cfg.Columns = []string{"info", "ttl", "no"}
 	cfg.Rules = []Rule{{Port: 5432, Colour: "blue"}, {Protocol: "SSH", Colour: "red"}, {Process: "Google Chrome", Colour: "green"}}
 	if err := Save(path, cfg); err != nil {
 		t.Fatal(err)

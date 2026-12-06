@@ -41,7 +41,7 @@ func decodeWith(data []byte, names *PortNames) Packet {
 }
 
 // TestSummarizeTCP checks a TCP SYN to port 443: the TLS override name,
-// host:port addresses, the flags in Info, and the TCP layer in Details.
+// host:port addresses, TTL and flags, the flags in Info, and the TCP layer in Details.
 func TestSummarizeTCP(t *testing.T) {
 	ip := &layers.IPv4{Version: 4, TTL: 64, Protocol: layers.IPProtocolTCP, SrcIP: ipA, DstIP: ipB}
 	tcp := &layers.TCP{SrcPort: 51000, DstPort: 443, SYN: true, Seq: 1, Window: 65535}
@@ -56,6 +56,9 @@ func TestSummarizeTCP(t *testing.T) {
 	}
 	if p.SrcPort != 51000 || p.DstPort != 443 {
 		t.Fatalf("ports %d → %d, want 51000 → 443", p.SrcPort, p.DstPort)
+	}
+	if p.TTL != 64 || p.Flags != "SYN" {
+		t.Fatalf("ttl %d flags %q, want 64 and SYN", p.TTL, p.Flags)
 	}
 	if !strings.Contains(p.Info, "[SYN]") {
 		t.Fatalf("info %q missing SYN flag", p.Info)

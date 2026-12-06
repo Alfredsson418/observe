@@ -40,6 +40,32 @@ func (m *Model) refreshDetail(force bool) {
 	m.detail.GotoTop()
 }
 
+// tableList returns the list for a view of totals (processes,
+// conversations) that replaces the packet list: the packet list's colours
+// and rules, columns cols, rows rows with row cursor selected, and prev's
+// scroll position, sized to fill the screen between the title and the
+// status line.
+func (m *Model) tableList(prev packetList, cols []column, rows []row, cursor int) packetList {
+	l := m.list
+	l.cols, l.rows, l.focused = cols, nil, true
+	l.cursor, l.offset = prev.cursor, prev.offset
+	l.SetHeight(max(m.height-3, 3))
+	l.SetRows(rows)
+	l.SetCursor(cursor)
+	return l
+}
+
+// refreshTables rebuilds the view of totals on screen, if one is (see
+// refreshProcesses and refreshConversations). It returns nothing.
+func (m *Model) refreshTables() {
+	switch m.mode {
+	case modeProcesses:
+		m.refreshProcesses()
+	case modeConversations:
+		m.refreshConversations()
+	}
+}
+
 // layout sizes the table and detail pane to the terminal. Three lines are
 // kept for the title, status and help lines; when the detail pane is open it
 // takes two fifths of the rest, including its border. It returns nothing.
@@ -76,8 +102,11 @@ func (m Model) View() string {
 	// The display filter goes first: it hides rows, so it must never be the
 	// part that gets cut off on a narrow screen.
 	title := titleStyle.Render("observe") + " "
-	if m.mode == modeProcesses {
+	switch m.mode {
+	case modeProcesses:
 		title += live.Render("processes") + dim.Render(" · ")
+	case modeConversations:
+		title += live.Render("conversations") + dim.Render(" · ")
 	}
 	if m.filter != nil {
 		title += warn.Render("display filter "+m.filter.String()) + dim.Render(" · ")
@@ -85,13 +114,16 @@ func (m Model) View() string {
 	title += dim.Render(fmt.Sprintf("%s · capture filter %s", source, filter))
 	b.WriteString(lipgloss.NewStyle().MaxWidth(m.width).Render(title) + "\n")
 
-	if m.mode == modeProcesses {
+	switch m.mode {
+	case modeProcesses:
 		b.WriteString(m.procList.View() + "\n")
-	} else {
+	case modeConversations:
+		b.WriteString(m.convList.View() + "\n")
+	default:
 		b.WriteString(m.list.View() + "\n")
 	}
 
-	if m.showDetail && m.mode != modeProcesses {
+	if m.showDetail && m.mode != modeProcesses && m.mode != modeConversations {
 		style := boxStyle
 		if m.focusDetail {
 			style = boxFocus
@@ -142,6 +174,8 @@ func (m Model) bottomLine() string {
 		line = live.Render(m.notice)
 	case m.mode == modeProcesses:
 		line = dim.Render(m.processesHelp())
+	case m.mode == modeConversations:
+		line = dim.Render(m.conversationsHelp())
 	default:
 		line = dim.Render(m.helpLine())
 	}
@@ -215,6 +249,7 @@ func (m Model) helpLine() string {
 		items = append(items, helpItem{"s stop", 1})
 	}
 	items = append(items, helpItem{"w save", 1})
+	items = append(items, helpItem{"t conversations", 2})
 	if m.src.HasProcesses() {
 		items = append(items, helpItem{"p processes", 2})
 	}

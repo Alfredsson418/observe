@@ -18,6 +18,12 @@ type Prefs struct {
 	Path   string // the config file to save changes to; "" means don't save
 }
 
+// KnownIDs returns the ids the settings file may use for classes of
+// traffic and for columns, for config.Load to check the file against.
+func KnownIDs() config.Known {
+	return config.Known{Classes: ClassIDs(), Columns: ColumnIDs()}
+}
+
 // orDefault returns p, or new Prefs holding the default settings and no
 // path (so nothing is saved) if p is nil.
 func orDefault(p *Prefs) *Prefs {
@@ -43,11 +49,12 @@ func saveConfigCmd(path string, cfg config.Config) tea.Cmd {
 }
 
 // sameSettings reports whether a and b agree on the settings the options
-// popup can change: host names and colours on/off, the classes and the
-// colour rules. An
-// empty and a missing list of colour rules count as the same.
+// popup can change: host names and colours on/off, the columns, the
+// classes and the colour rules. An empty and a missing list of colour rules
+// count as the same.
 func sameSettings(a, b config.Config) bool {
 	return a.Colours == b.Colours && a.Hostnames == b.Hostnames &&
+		slices.Equal(a.Columns, b.Columns) &&
 		maps.Equal(a.Classes, b.Classes) &&
 		slices.Equal(a.Rules, b.Rules)
 }
@@ -58,6 +65,7 @@ func sameSettings(a, b config.Config) bool {
 func (m *Model) storeSettings() tea.Cmd {
 	cfg := m.list.toConfig(m.prefs.Config)
 	cfg.Hostnames = m.hostnames
+	cfg.Columns = columnSetting(m.columns)
 	if sameSettings(cfg, m.prefs.Config) {
 		return nil
 	}

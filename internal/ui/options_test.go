@@ -82,7 +82,7 @@ func TestOptionsFilter(t *testing.T) {
 // class, and switching every class on or off.
 func TestOptionsColours(t *testing.T) {
 	m, _ := filterable(t, 2)
-	m = send(m, key("o"), down, down) // past "Show host names" to "Colour rows"
+	m = toRow(t, send(m, key("o")), optColours)
 	m = send(m, key(" "))
 	if !m.list.plain {
 		t.Fatal("space on the colours row should turn colours off")
@@ -123,17 +123,24 @@ func TestOptionsColours(t *testing.T) {
 	}
 }
 
-// toAddRuleRow presses down in the open popup until the add-rule row is
-// highlighted, and returns the model.
-func toAddRuleRow(t *testing.T, m Model) Model {
+// toRow presses down in the open popup until popup row is highlighted,
+// and returns the model.
+func toRow(t *testing.T, m Model, row int) Model {
 	t.Helper()
-	for i := 0; m.options.cursor != m.addRuleRow(); i++ {
+	for i := 0; m.options.cursor != row; i++ {
 		if i > 100 {
-			t.Fatal("never reached the add-rule row")
+			t.Fatalf("never reached popup row %d", row)
 		}
 		m = send(m, down)
 	}
 	return m
+}
+
+// toAddRuleRow presses down in the open popup until the add-rule row is
+// highlighted, and returns the model.
+func toAddRuleRow(t *testing.T, m Model) Model {
+	t.Helper()
+	return toRow(t, m, m.addRuleRow())
 }
 
 // typeRule types text on the add-rule row, presses enter and returns the

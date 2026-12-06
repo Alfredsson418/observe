@@ -6,7 +6,7 @@
 // deleting the whole file gets all the defaults back on the next run
 // (`observe -defaults` prints them).
 //
-// observe updates this file itself when you change colours in the options
+// observe updates this file itself when you change settings in the options
 // popup (o). It changes only the values that changed and keeps your
 // comments.
 //
@@ -21,6 +21,24 @@
   // lookups of its own. The same as the "Show host names" switch.
   "hostnames": true,
 
+  // The packet list's columns, left to right. Leave an id out to hide its
+  // column. The options popup (o) shows, hides and moves them too.
+  //
+  //   no           packet number
+  //   time         seconds since the first packet
+  //   source       sender: address (or host name) and port
+  //   destination  receiver: address (or host name) and port
+  //   proto        most specific protocol, e.g. TLS or DNS
+  //   process      program on this machine (live captures and files saved
+  //                with processes; hidden otherwise)
+  //   length       bytes on the wire
+  //   captured     bytes captured, less than length if cut by -s
+  //   ttl          IPv4 TTL or IPv6 hop limit
+  //   flags        TCP flags, e.g. SYN,ACK
+  //   problem      TCP problem, e.g. Retransmission (also shown in info)
+  //   info         a summary of the packet
+  "columns": ["no", "time", "source", "destination", "proto", "process", "length", "info"],
+
   // Colour rows at all. The same as the "Colour rows" switch in the popup.
   "colours": true,
 
@@ -33,6 +51,8 @@
   //   http         plain HTTP (the service name starts with HTTP)
   //   tcp_control  connection setup or teardown: SYN or FIN set
   //   tcp_reset    connection reset: RST set
+  //   tcp_problem  TCP trouble: retransmission, out of order, data not
+  //                captured, duplicate ACK or zero window
   //   udp          UDP that is none of the kinds below
   //   dns          DNS and mDNS
   //   icmp         ICMP and ICMPv6, e.g. ping
@@ -45,6 +65,7 @@
     "http":        { "enabled": true, "light": "#008700", "dark": "#afd787" },
     "tcp_control": { "enabled": true, "light": "#767676", "dark": "#8a8a8a" },
     "tcp_reset":   { "enabled": true, "light": "#d70000", "dark": "#ff5f5f" },
+    "tcp_problem": { "enabled": true, "light": "#000000", "dark": "#000000", "background": "#ffaf5f" },
     "udp":         { "enabled": true, "light": "#008787", "dark": "#87d7d7" },
     "dns":         { "enabled": true, "light": "#af5f00", "dark": "#ffd787" },
     "icmp":        { "enabled": true, "light": "#d70087", "dark": "#ffafd7" },

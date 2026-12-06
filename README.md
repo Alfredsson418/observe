@@ -73,6 +73,7 @@ Packet view:
 | `enter` | toggle the detail pane |
 | `/` | set the display filter (see below) |
 | `o` | open the analysis options popup (see below) |
+| `t` | show conversations: traffic per connection (see [Conversations](#conversations)) |
 | `p` | show traffic per process (live captures and files saved with processes; see [Processes](#processes)) |
 | `x` | switch the detail pane between layers and hex dump |
 | `tab` | move focus between the list and the detail pane |
@@ -109,7 +110,7 @@ as a packet comment (`process: curl (pid 7, sent)`), which Wireshark shows and
 `observe -r` reads back, so the Process column, process filters and the
 process view work on the file later. Name the file `.pcap` (or `.cap`) to write
 a classic pcap file instead, for older tools; it can't hold the processes.
-Saving It never overwrites an existing file. Only the packets observe still holds
+Saving never overwrites an existing file. Only the packets observe still holds
 are saved, which is at most the newest 20,000. When observe runs with `sudo`,
 the saved file is owned by root.
 
@@ -126,6 +127,7 @@ priority over the protocol, so a reset on port 443 is red, not lilac.
 | green | HTTP |
 | grey | TCP connection setup or teardown (SYN, FIN) |
 | red | TCP reset (RST) |
+| black on orange | TCP problems: retransmission, out of order, data not captured, duplicate ACK, zero window (see [TCP problems](#tcp-problems)) |
 | aqua | UDP |
 | gold | DNS, mDNS |
 | pink | ICMP, e.g. ping |
@@ -150,6 +152,10 @@ immediately in the list behind it.
 - **Show host names:** shows names instead of IP addresses in the Source and
   Destination columns, where observe has learned them from the traffic itself
   (see [Host names](#hostnames)).
+- **Columns:** one checkbox per column of the packet list, in order from left
+  to right. `space` shows or hides a column and `←`/`→` moves it left or right.
+  Besides the usual ones there are Captured length, TTL / hop limit, TCP flags
+  and TCP problem. Process is only shown for captures that know processes.
 - **Colour rows by kind of traffic:** turns all row colours on or off.
 - **One checkbox per kind of traffic:** each is shown in its own colour. `a`
   switches them all on and `n` all off.
@@ -170,7 +176,7 @@ immediately in the list behind it.
 
 Move with `↑`/`↓` or `tab`, toggle with `space`, and close with `esc` (or `o`
 when not typing in a field). On short terminals the popup scrolls. When you close
-the popup, changed colour and host-name settings are saved to the settings file (below); the
+the popup, changed column, colour and host-name settings are saved to the settings file (below); the
 display filter is not saved.
 
 <h2>Settings file</h2>
@@ -191,9 +197,10 @@ the values that changed, so your comments and layout stay.
 
 | Setting | Meaning |
 | --- | --- |
+| `columns` | the packet list's columns, left to right: any of `no`, `time`, `source`, `destination`, `proto`, `process`, `length`, `captured` (bytes captured), `ttl` (TTL or hop limit), `flags` (TCP flags), `problem` (TCP problem) and `info` |
 | `hostnames` | show names learned from the traffic instead of IP addresses (`true`/`false`) |
 | `colours` | colour rows at all (`true`/`false`) |
-| `classes` | per kind of traffic (`tcp`, `tls`, `http`, `tcp_control`, `tcp_reset`, `udp`, `dns`, `icmp`, `icmp_error`, `arp`, `malformed`): `enabled`, and its colour as `light`, `dark` and optional `background` |
+| `classes` | per kind of traffic (`tcp`, `tls`, `http`, `tcp_control`, `tcp_reset`, `tcp_problem`, `udp`, `dns`, `icmp`, `icmp_error`, `arp`, `malformed`): `enabled`, and its colour as `light`, `dark` and optional `background` |
 | `palette` | the named colours colour rules can use, in the order `←`/`→` cycles through them |
 | `colour_rules` | your colour rules, each matching one of `"port": 8080`, `"process": "chrome"` or `"protocol": "SSH"`, with a `"colour"` from the palette; the first match wins |
 | `port_names` | names for ports that take priority over `/etc/services`, e.g. `"53": "DNS"`; giving it replaces the default list |
@@ -206,13 +213,17 @@ and doesn't start until you fix it (or delete the file).
 <h2>Filters</h2>
 
 Both filters use <a href="https://biot.com/capstats/bpf.html">Berkeley Packet Filter (BPF) syntax</a>,
-e.g. `udp port 53`, `host 10.0.0.1`, `tcp and not port 22`, with two
-additions for live captures:
+e.g. `udp port 53`, `host 10.0.0.1`, `tcp and not port 22`, with three
+additions:
 
 - `process NAME` matches packets of programs on this machine whose name contains
   NAME, in any case: `process chrome` matches "Google Chrome Helper". Names
-  can be several words, or "quoted".
-- `pid N` matches the process with id N.
+  can be several words, or "quoted". Live captures only (and files saved
+  with processes).
+- `pid N` matches the process with id N, likewise.
+- `problem` matches packets with a [TCP problem](#tcp-problems); `problem`
+  followed by words matches problems containing them, in any case:
+  `problem retransmission`, `problem dup ack`, `problem zero window`.
 
 Mix them with BPF using `and`, `or`, `not` and parentheses:
 `process chrome and tcp port 443`, `udp and not process mDNSResponder`. When a
@@ -221,8 +232,8 @@ filter uses them, each BPF part must be complete on its own: write
 
 - **Capture filter** (`-f`, trailing arguments, or the setup screen) decides which
   packets are captured at all. Packets it rejects are never seen. With
-  `process`, the plain BPF parts still run in the kernel and observe drops the
-  other processes' packets as they arrive.
+  `process`, `pid` or `problem`, the plain BPF parts still run in the kernel
+  and observe drops the other packets as they arrive.
 - **Display filter** (`/` in the packet view) only hides rows. Every packet is
   kept, and changing or clearing the filter brings hidden packets back. It also
   applies to packets that arrive later. The expression is checked as you type;
@@ -257,6 +268,47 @@ capture started or was cleared (`c`), whatever the display filter shows.
 `enter` sets the display filter to the highlighted program's packets and goes
 back to the list; `p` or `esc` goes back without changing it. Process colour
 rules colour these rows too.
+
+<h2 id="conversations">Conversations</h2>
+
+Press `t` to see every TCP and UDP connection, busiest first:
+
+| Column | Meaning |
+| --- | --- |
+| A, B | the two ends; A started the connection (sent the SYN, or else the first packet seen) |
+| Proto, Process | as in the packet list (Process only for captures that know processes) |
+| Packets, A → B, B → A | packets in all, and bytes each way |
+| Duration | from the first packet to the last |
+| State | TCP only: `open`, `no answer` (a SYN nobody answered), `closing` (one side sent FIN), `closed` (both did) or `reset` |
+| Problems | packets with a [TCP problem](#tcp-problems) |
+
+Connections with problems are coloured like problem packets, and reset ones
+like resets. `enter` sets the display filter to the highlighted connection's
+packets and goes back to the list; `t` or `esc` goes back without changing
+it, and `p` switches to the process view. Like the process view, the totals
+cover every packet since the capture started or was cleared (`c`). observe
+keeps the 10,000 most recently active connections.
+
+<h2 id="tcp-problems">TCP problems</h2>
+
+observe follows each TCP connection and marks packets that show trouble.
+The Info column starts with the problem in brackets, as in
+`[Retransmission] 51000 → 443 …`, and the row is black on orange:
+
+| Problem | Meaning |
+| --- | --- |
+| Retransmission | data sent again: the first copy, or its ACK, was probably lost |
+| Out of order | older data arriving within 3 ms of newer data: reordered on the way |
+| Previous segment not captured | a gap before this data: lost, or missed by the capture |
+| Dup ACK #n | the receiver repeats its last ACK: it is still waiting for missing data |
+| Zero window | the sender's receive buffer is full: the other side must wait |
+
+Filter for them with `problem` (see [Filters](#filters)), show them in their
+own column with the TCP problem column (options popup or `columns` setting),
+and count them per connection in the [conversations view](#conversations).
+The checks are simpler than Wireshark's. Keep-alives are not problems. A
+capture that starts mid-connection, or a capture filter that drops some of a
+connection's packets, can make data look missing.
 
 <h2 id="hostnames">Host names</h2>
 

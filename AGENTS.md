@@ -30,7 +30,8 @@ internal/capture/
   hosts.go                  hostTable: names IPs from DNS answers and TLS SNI (serverName)
   pcapng.go                 pcapng writer with process comments; readProcesses reads them back
   filter.go                 DisplayFilter: a filter matched against held packets (nil matches all)
-  expr.go                   filter syntax: BPF plus "process NAME" and "pid N"; kernel() splits off plain BPF
+  expr.go                   filter syntax: BPF plus "process NAME", "pid N" and "problem [WORDS]"; kernel() splits off plain BPF
+  tcpcheck.go               tcpTracker: TCP problems (retransmission, dup ACK, …) into Packet.Problem
 internal/procs/
   procs.go                  Watcher: polls lsof, maps local ports to processes (Table)
   globals.go                RefreshInterval
@@ -47,6 +48,8 @@ internal/ui/
   filter.go                 the display filter typed with /
   packetlist.go             the scrolling packet list, with rows coloured by capture.Class
   procview.go               the process view (p): traffic per program, enter filters to it
+  convview.go               the conversations view (t): traffic per TCP/UDP connection, enter filters to it
+  columns.go                the packet list's columns: columnInfo, the user's choice and order, widths, cells
   mouse.go                  scrollWheel: the mouse wheel as arrow keys
   options.go                the analysis options popup (o) and overlay() for drawing it on top
   prefs.go                  Prefs (settings + file path, shared by pointer); saves popup changes
@@ -93,11 +96,16 @@ own file, like `filter.go` or `leave.go`.
 4. The UI keeps at most `maxPackets` packets. `Packet.Data` keeps the raw bytes,
    so `Details()` and `Hex()` decode on demand, only for the selected packet.
 5. `Run` also tags each packet with its process (live: `ProcessFinder`; file:
-   the pcapng comments `readProcesses` found, by packet index in the file)
-   and its host names (`hostTable.observe`, which runs before the
-   userspace filter so dropped packets still teach names). File processes are matched by index, so
-   when a file has them the whole filter runs in userspace: a kernel BPF
-   filter would skip packets and shift the indexes.
+   the pcapng comments `readProcesses` found, by packet index in the file),
+   its host names (`hostTable.observe`) and its TCP problem
+   (`tcpTracker.check`). Both run before the userspace filter, so packets it
+   drops still teach names and keep connections whole. File processes are
+   matched by index, so when a file has them the whole filter runs in
+   userspace: a kernel BPF filter would skip packets and shift the indexes.
+6. The process (`p`) and conversations (`t`) views count every packet
+   received in `drain`, paused or filtered or not, and rebuild their rows
+   from those totals (`refreshTables`); they don't read `packets`, so `c`
+   must clear their totals too.
 
 ## Conventions
 
@@ -137,9 +145,15 @@ own file, like `filter.go` or `leave.go`.
   README settings table. Settings the options popup changes are copied back
   by `packetList.toConfig` and saved when the popup closes (`storeSettings`);
   keep `sameSettings` in step so unchanged settings aren't rewritten.
-  `config` must not import `ui` or `capture`; the UI passes `ClassIDs()` in.
+  `config` must not import `ui` or `capture`; the UI passes `KnownIDs()`
+  (class and column ids) in.
 - **New protocols:** add a case to `summarize` (list columns) and to
   `layerFields` (detail pane) in `decode.go`, plus a test in `decode_test.go`.
+- **New columns:** add an entry to `columnInfo` in `columns.go` (and bump
+  `numColumns`) and a case in `cell`, a line for its id in the `columns`
+  comment in `default.jsonc`, the id in the README settings table, and a check
+  in `columns_test.go`. The list only ever shows `m.visible`; build rows with
+  `makeRow` so cells and columns stay in step.
 - **Colours:** `capture.Class` says what kind of traffic a packet is
   (`classify` in `decode.go`); its colour comes from the settings
   (`packetList.applyConfig`). Keep colours out of the capture package. A new

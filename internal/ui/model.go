@@ -21,12 +21,13 @@ type tickMsg struct{}
 type mode int
 
 const (
-	modeNormal    mode = iota // keys control the list; bottom line shows help
-	modeSave                  // typing a file name to save to
-	modeConfirm               // asking what to do with unsaved packets
-	modeFilter                // typing a display filter
-	modeOptions               // the analysis options popup is open
-	modeProcesses             // the process view (p) replaces the list
+	modeNormal        mode = iota // keys control the list; bottom line shows help
+	modeSave                      // typing a file name to save to
+	modeConfirm                   // asking what to do with unsaved packets
+	modeFilter                    // typing a display filter
+	modeOptions                   // the analysis options popup is open
+	modeProcesses                 // the process view (p) replaces the list
+	modeConversations             // the conversations view (t) replaces the list
 )
 
 // Model is the whole UI state: the packet list, the detail pane, the view
@@ -52,6 +53,12 @@ type Model struct {
 	list   packetList
 	detail viewport.Model
 
+	// The packet list's columns: every column, in the user's order, with
+	// whether it is shown; and the ones the list shows (indexes into
+	// columnInfo), which leave out Process when the capture has none.
+	columns []columnChoice
+	visible []int
+
 	showDetail  bool
 	hostnames   bool // show learned host names instead of addresses
 	showHex     bool
@@ -73,6 +80,12 @@ type Model struct {
 	procsNow  int64
 	procList  packetList
 	procNames []string
+
+	// The conversations view: totals per connection, by key (convKey),
+	// its list, and the connection on each of the list's rows.
+	convs    map[string]*convStat
+	convList packetList
+	convKeys []string
 
 	back          func() tea.Model // builds the setup screen; nil if unavailable
 	prefs         *Prefs           // settings, shared with the setup screen
@@ -114,15 +127,18 @@ func New(src Source, in <-chan capture.Packet, prefs *Prefs) Model {
 		options: newOptionsState(),
 		src:     src,
 		in:      in,
-		list:    packetList{cols: columns(100, src.HasProcesses()), focused: true},
+		list:    packetList{focused: true},
 		detail:  viewport.New(0, 0),
 		follow:  true,
 		counts:  map[string]int{},
 		procs:   map[string]*procStat{},
+		convs:   map[string]*convStat{},
 		prefs:   orDefault(prefs),
 	}
 	m.list.applyConfig(m.prefs.Config)
 	m.hostnames = m.prefs.Config.Hostnames
+	m.columns = newColumnChoices(m.prefs.Config.Columns)
+	m.setColumns()
 	return m
 }
 
@@ -135,28 +151,6 @@ func tick() tea.Cmd {
 // the regular polling for new packets.
 func (m Model) Init() tea.Cmd { return tick() }
 
-// columns returns the packet list's columns sized for a terminal that is
-// width cells wide, with a Process column if processes is true. No., Time,
-// Proto and Len have fixed widths; Process gets an eighth of the width,
-// between 10 and 20; Source and Destination share a quarter each of what's
-// left, between 12 and 40; Info takes the rest, but never less than 10.
-func columns(width int, processes bool) []column {
-	const no, ts, proto, length = 7, 11, 10, 6
-	ncols, process := 7, 0
-	if processes {
-		ncols, process = 8, clamp(width/8, 10, 20)
-	}
-	// Each cell has one column of padding on either side.
-	rest := width - (no + ts + proto + length + process) - 2*ncols
-	addr := clamp(rest/4, 12, 40)
-	info := max(rest-2*addr, 10)
-	cols := []column{{"No.", no}, {"Time", ts}, {"Source", addr}, {"Destination", addr}, {"Proto", proto}}
-	if processes {
-		cols = append(cols, column{"Process", process})
-	}
-	return append(cols, column{"Len", length}, column{"Info", info})
-}
-
 // Update implements tea.Model. It handles msg, which is a window resize, a
 // tick, the result of a save or a key press; anything else goes to the text
 // field (file name or display filter) while one is open. It returns the next model, which is the setup
@@ -165,11 +159,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
-		m.list.SetColumns(columns(m.width, m.src.HasProcesses()))
+		m.list.SetColumns(listColumns(m.visible, m.width))
 		m.layout()
-		if m.mode == modeProcesses {
-			m.refreshProcesses()
-		}
+		m.refreshTables()
 		return m, nil
 
 	case tickMsg:
@@ -231,6 +223,8 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.handleOptionsKey(msg)
 	case modeProcesses:
 		return m.handleProcessesKey(msg)
+	case modeConversations:
+		return m.handleConversationsKey(msg)
 	}
 	m.notice = ""
 
@@ -241,6 +235,8 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.openOptions()
 	case "p":
 		return m.openProcesses()
+	case "t":
+		return m.openConversations()
 	case "q":
 		return m.leave(quit)
 	case "b":
@@ -292,6 +288,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.savedReceived = m.received // nothing left unsaved
 		m.counts = map[string]int{}
 		m.procs, m.procsNow = map[string]*procStat{}, 0
+		m.convs = map[string]*convStat{}
 		m.list.SetRows(nil)
 		m.detail.SetContent("")
 		m.detailFor = 0
@@ -378,10 +375,9 @@ loop:
 	m.received += len(batch)
 	for _, p := range batch {
 		m.countProcess(p) // counted even while paused
+		m.countConversation(p)
 	}
-	if m.mode == modeProcesses {
-		m.refreshProcesses()
-	}
+	m.refreshTables()
 	if m.paused {
 		m.pending = append(m.pending, batch...)
 		if over := len(m.pending) - maxPackets; over > 0 {
@@ -440,18 +436,18 @@ func (m *Model) appendPackets(batch []capture.Packet) {
 	m.refreshDetail(false)
 }
 
-// makeRow returns the list row for packet p: its cells, with names instead
-// of addresses when host names are on and known, and what colours it.
+// makeRow returns the list row for packet p: a cell for each visible
+// column, with names instead of addresses when host names are on and
+// known, and what colours it.
 func (m *Model) makeRow(p capture.Packet) row {
 	src, dst := p.Src, p.Dst
 	if m.hostnames {
 		src, dst = named(p.Src, p.SrcHost, p.SrcPort), named(p.Dst, p.DstHost, p.DstPort)
 	}
-	cells := []string{fmt.Sprint(p.No), fmt.Sprintf("%.6f", p.Time.Sub(m.start).Seconds()), src, dst, p.Proto}
-	if m.src.HasProcesses() {
-		cells = append(cells, p.Process)
+	cells := make([]string, len(m.visible))
+	for i, col := range m.visible {
+		cells[i] = cell(col, p, src, dst, m.start)
 	}
-	cells = append(cells, fmt.Sprint(p.Length), p.Info)
 	return row{class: p.Class, ports: [2]uint16{p.SrcPort, p.DstPort}, proto: p.Proto, process: p.Process, cells: cells}
 }
 

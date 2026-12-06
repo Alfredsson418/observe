@@ -15,14 +15,16 @@ import (
 )
 
 // Rows of the options popup, top to bottom: the filter field, the host
-// names switch, the colours switch, one toggle per entry in classInfo, one row per colour rule, and
-// finally the row for adding a rule. Rows after the classes move as rules
-// are added, so use firstRuleRow and addRuleRow for them.
+// names switch, one row per column of the packet list, the colours switch,
+// one toggle per entry in classInfo, one row per colour rule, and finally
+// the row for adding a rule. Rows after the classes move as rules are
+// added, so use firstRuleRow and addRuleRow for them.
 const (
-	optFilter     = iota // display filter field
-	optHostnames         // host names instead of addresses on/off
-	optColours           // colour rows on/off
-	optFirstClass        // first class toggle
+	optFilter      = iota                        // display filter field
+	optHostnames                                 // host names instead of addresses on/off
+	optFirstColumn                               // first column row; there are numColumns
+	optColours     = optFirstColumn + numColumns // colour rows on/off
+	optFirstClass  = optColours + 1              // first class toggle
 )
 
 // optionsState is the options popup's own state; the settings it changes
@@ -85,9 +87,10 @@ func (m Model) openOptions() (tea.Model, tea.Cmd) {
 // between rows. On the filter row, enter applies the typed filter (if it
 // compiles) and other keys edit it, checked as you type. The add-rule row
 // is handled by handleAddRuleKey. On the other rows: space, enter or x
-// toggles the row; on a colour rule, ←/→ (or h/l) changes its colour and d,
-// delete or backspace removes it; k/j also move, g/G jump to the top and
-// to the add-rule row, a switches every class on, n every class off, and o
+// toggles the row; on a column, ←/→ (or h/l) moves it left or right; on a
+// colour rule, ←/→ changes its colour and d, delete or backspace removes
+// it; k/j also move, g/G jump to the top and to the add-rule row, on the
+// colour rows a switches every class on and n every class off, and o
 // closes. Changes take effect at once. It returns the next model and
 // command.
 func (m Model) handleOptionsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
@@ -131,13 +134,21 @@ func (m Model) handleOptionsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case " ", "enter", "x":
 		m.toggleOption(m.options.cursor)
 	case "a", "n":
-		for _, c := range classInfo {
-			m.list.off[c.class] = msg.String() == "n"
+		if m.options.cursor >= optColours && m.options.cursor < firstRuleRow() {
+			for _, c := range classInfo {
+				m.list.off[c.class] = msg.String() == "n"
+			}
 		}
-	case "left", "h":
-		m.cycleRuleColour(-1)
-	case "right", "l":
-		m.cycleRuleColour(1)
+	case "left", "h", "right", "l":
+		delta := 1
+		if k := msg.String(); k == "left" || k == "h" {
+			delta = -1
+		}
+		if i, ok := isColumnRow(m.options.cursor); ok {
+			m.moveColumn(i, delta)
+		} else {
+			m.cycleRuleColour(delta)
+		}
 	case "d", "delete", "backspace":
 		return m.removeRule()
 	}
@@ -194,10 +205,14 @@ func (m Model) focusOptionRow() (tea.Model, tea.Cmd) {
 }
 
 // toggleOption flips the setting on popup row: colours on/off for
-// optColours, host names for optHostnames, or one class's colour for the
-// class rows. Other rows are
-// ignored. It returns nothing.
+// optColours, host names for optHostnames, showing a column for the column
+// rows, or one class's colour for the class rows. Other rows are ignored.
+// It returns nothing.
 func (m *Model) toggleOption(row int) {
+	if i, ok := isColumnRow(row); ok {
+		m.toggleColumn(i)
+		return
+	}
 	switch {
 	case row == optHostnames:
 		m.hostnames = !m.hostnames
@@ -350,6 +365,15 @@ func (m Model) optionsView() string {
 
 	body = append(body, "", popupHeader.Render("Display"))
 	add(optHostnames, check(m.hostnames)+"Show host names"+dim.Render("  from DNS and TLS, instead of addresses"))
+	body = append(body, "  Columns"+dim.Render("  left to right"))
+	for i, c := range m.columns {
+		info := columnInfo[c.col]
+		text := "  " + check(c.on) + info.name
+		if info.id == "process" && !m.src.HasProcesses() {
+			text += dim.Render("  (not in this capture)")
+		}
+		add(optFirstColumn+i, text)
+	}
 
 	body = append(body, "", popupHeader.Render("Colours"))
 	add(optColours, check(!m.list.plain)+"Colour rows")
@@ -391,7 +415,12 @@ func (m Model) optionsView() string {
 
 // optionsHelp returns the key help for the highlighted popup row, unstyled.
 func (m Model) optionsHelp() string {
+	_, isColumn := isColumnRow(m.options.cursor)
 	switch _, isRule := m.ruleAt(m.options.cursor); {
+	case isColumn:
+		return "space show/hide · ←/→ move left/right · ↑/↓ move · esc close"
+	case m.options.cursor == optHostnames:
+		return "↑/↓ move · space toggle · esc close"
 	case m.options.cursor == optFilter:
 		return "type a filter · enter apply · ↑/↓ move · esc close"
 	case m.options.cursor == m.addRuleRow():

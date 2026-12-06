@@ -102,6 +102,7 @@ var classInfo = []struct {
 	{capture.ClassHTTP, "http", "HTTP"},
 	{capture.ClassTCPControl, "tcp_control", "TCP setup/teardown (SYN, FIN)"},
 	{capture.ClassTCPReset, "tcp_reset", "TCP reset (RST)"},
+	{capture.ClassTCPProblem, "tcp_problem", "TCP problems (retransmission, dup ACK…)"},
 	{capture.ClassUDP, "udp", "UDP"},
 	{capture.ClassDNS, "dns", "DNS, mDNS"},
 	{capture.ClassICMP, "icmp", "ICMP, e.g. ping"},
@@ -136,7 +137,7 @@ func styleFor(c config.Colour) lipgloss.Style {
 }
 
 // applyConfig sets the list's colours, switches and colour rules from cfg,
-// which should have passed cfg.Validate(ClassIDs()). Classes cfg doesn't
+// which should have passed cfg.Validate(KnownIDs()). Classes cfg doesn't
 // mention are left uncoloured, and colour rules naming a colour not in the
 // palette are skipped. It returns nothing.
 func (l *packetList) applyConfig(cfg config.Config) {
