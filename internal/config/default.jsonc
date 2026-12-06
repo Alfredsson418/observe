@@ -54,6 +54,27 @@
   // packets to a disk cache" switch in the popup is the same.
   "disk_cache": false,
 
+  // Scanning a host for open ports: pick a host on the Map tab and press p.
+  // A scan sends packets to the host, unlike the rest of observe, so only
+  // scan hosts you are allowed to. The scan popup changes these too.
+  //
+  //   ports       ports to try: numbers and ranges, e.g. "22,80,8000-8100"
+  //   tcp, udp    which to try: TCP connects, UDP sends an empty datagram
+  //   random      try the ports in random order rather than in order
+  //   parallel    probes at once, 1 to 1000
+  //   timeout_ms  how long a probe waits for an answer, 50 to 60000
+  //   delay_ms    the least time between starting two probes, 0 to 60000;
+  //               slows a scan down so it doesn't flood the host
+  "scan": {
+    "ports": "1-1024",
+    "tcp": true,
+    "udp": false,
+    "random": true,
+    "parallel": 100,
+    "timeout_ms": 1000,
+    "delay_ms": 0
+  },
+
   // Colour rows at all. The same as the "Colour rows" switch in the popup.
   "colours": true,
 

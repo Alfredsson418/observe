@@ -186,13 +186,24 @@ func (m Model) graphLabel(n graphNode) string {
 // Each host is its label, centred on its place, moved a line up or down
 // when another label is in the way.
 func (m Model) graphView() string {
+	c, _ := m.graphDrawing()
+	if len(m.graph.nodes) == 0 {
+		return c.View() + "\n"
+	}
+	return c.View() + "\n" + m.graphInfo()
+}
+
+// graphDrawing draws the conversations graph (see graphView) on a canvas
+// the size of the drawing, or says there is nothing to draw. It returns the
+// canvas and where each host's label went, in node order (nil when empty).
+func (m Model) graphDrawing() (*widget.Canvas, []widget.Box) {
 	w, h := m.graphArea()
 	c := widget.NewCanvas(w, h-1)
 	g := m.graph
 	if len(g.nodes) == 0 {
 		msg := "no TCP or UDP conversations yet"
 		c.Text((w-runewidth.StringWidth(msg))/2, (h-1)/2, msg, c.AddStyle(style.Dim))
-		return c.View() + "\n"
+		return c, nil
 	}
 
 	look := widget.GraphLook{Label: make([]int, len(g.nodes)), Picked: c.AddStyle(style.SelectedFocused),
@@ -209,8 +220,7 @@ func (m Model) graphView() string {
 			look.Line[i] = c.AddStyle(st)
 		}
 	}
-	widget.DrawGraph(c, g.pos, links, labels, m.graphPlot.Picked(), graphLabelWidth(w), look)
-	return c.View() + "\n" + m.graphInfo()
+	return c, widget.DrawGraph(c, g.pos, links, labels, m.graphPlot.Picked(), graphLabelWidth(w), look)
 }
 
 // graphInfo returns the line under the graph: the picked host, its place

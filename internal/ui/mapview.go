@@ -204,12 +204,21 @@ func (m Model) mapPicked() int { return m.mapPlot.Picked() }
 // gateway yellow.
 func (m Model) mapView() string {
 	w, h := m.mapArea()
+	c, _ := m.mapDrawing()
+	return m.withPanel(c.View(), w, h)
+}
+
+// mapDrawing draws the map without its panel (see mapView) on a canvas the
+// size of the drawing, or says there is nothing to draw. It returns the
+// canvas and where each node's label went, in node order (nil when empty).
+func (m Model) mapDrawing() (*widget.Canvas, []widget.Box) {
+	w, h := m.mapArea()
 	c := widget.NewCanvas(w, h)
 	nm := m.netmap
 	if len(nm.nodes) == 0 {
 		msg := "no hosts yet"
 		c.Text((w-runewidth.StringWidth(msg))/2, h/2, msg, c.AddStyle(style.Dim))
-		return m.withPanel(c.View(), w, h)
+		return c, nil
 	}
 	look := widget.GraphLook{Label: make([]int, len(nm.nodes)), Picked: c.AddStyle(style.SelectedFocused),
 		Line: make([]int, len(nm.links)), Dim: c.AddStyle(style.ListRule)}
@@ -222,8 +231,7 @@ func (m Model) mapView() string {
 	for i := range nm.links {
 		look.Line[i] = -1
 	}
-	widget.DrawGraph(c, nm.pos, nm.links, labels, m.mapPicked(), graphLabelWidth(w), look)
-	return m.withPanel(c.View(), w, h)
+	return c, widget.DrawGraph(c, nm.pos, nm.links, labels, m.mapPicked(), graphLabelWidth(w), look)
 }
 
 // withPanel returns drawing, the map's h lines w cells wide, with the
@@ -294,6 +302,7 @@ func (m Model) mapPanel(width, n int) []string {
 		for _, warn := range m.mapWarnings(h) {
 			add(bad, " ! %s", warn)
 		}
+		m.scanLines(add, h.ip)
 		picked := m.mapServicePicked()
 		m.serviceLines(add, "Services", sortedServices(m.netmap.offered[h.ip]), true, picked)
 		m.serviceLines(add, "Uses", sortedServices(m.netmap.used[h.ip]), false, picked)
@@ -428,6 +437,14 @@ func (m Model) handleMapKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case "enter":
 		return m.showMapNode()
+	case "p":
+		return m.openScan()
+	case "x":
+		if m.scanning.running() {
+			m.stopScan()
+			m.notice, m.noticeErr = "scan stopped · p scan again", false
+		}
+		return m, nil
 	}
 	if m.mapPlot.Move(msg.String()) && m.mapPlot.Pick != had {
 		m.mapService = 0
@@ -469,5 +486,9 @@ func (m Model) showMapNode() (tea.Model, tea.Cmd) {
 
 // mapHelp returns the Map tab's key help, fitted to the width.
 func (m Model) mapHelp() string {
-	return m.tableHelp("show its traffic", widget.HelpItem{Text: "tab service", Priority: 2})
+	items := []widget.HelpItem{{Text: "p scan ports", Priority: 1}, {Text: "tab service", Priority: 2}}
+	if m.scanning.running() {
+		items = append([]widget.HelpItem{{Text: "x stop scan", Priority: 1}}, items...)
+	}
+	return m.tableHelp("show its traffic", items...)
 }

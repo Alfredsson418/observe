@@ -35,6 +35,7 @@ const (
 	modeTraffic                   // the Traffic tab replaces the list
 	modeNames                     // the DNS tab replaces the list
 	modeMap                       // the Map tab replaces the list
+	modeScan                      // the scan popup is open over the Map tab
 )
 
 // Model is the whole UI state: the packet list, the detail pane, the view
@@ -137,6 +138,12 @@ type Model struct {
 	mapPlot    widget.Graph
 	mapService int
 
+	// Port scans from the Map tab: the scan popup, the last scan of each
+	// host by address, and the one running (nil if none).
+	scanForm scanForm
+	scans    map[string]*scanRun
+	scanning *scanRun
+
 	// The DNS tab: its list, and the name (with its type) on each of the
 	// list's rows.
 	nameList widget.List
@@ -196,6 +203,7 @@ func New(src Source, in <-chan packet.Packet, prefs *Prefs) Model {
 	m.setColumns()
 	m.maxPackets = max(m.prefs.Config.MaxPackets, config.MinPackets)
 	m.diskCache = m.prefs.Config.DiskCache
+	m.scanForm, m.scans = newScanForm(m.prefs.Config.Scan), map[string]*scanRun{}
 	m.startCache()
 	return m
 }
@@ -224,6 +232,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case tickMsg:
 		m.drain()
+		m.drainScan()
 		if m.advanceClock() {
 			m.refreshTables()
 		}
@@ -244,6 +253,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.handleKey(msg)
 
 	case tea.MouseMsg:
+		if x, y, ok := clickAt(msg); ok {
+			return m.click(x, y)
+		}
 		return scrollWheel(m, msg)
 	}
 	if m.mode == modeSave || m.mode == modeFilter {
@@ -272,6 +284,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if msg.String() == "ctrl+c" {
 		m.src.Stop()
 		m.stopCache()
+		m.stopScan()
 		return m, tea.Quit
 	}
 	switch m.mode {
@@ -295,6 +308,8 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.handleNamesKey(msg)
 	case modeMap:
 		return m.handleMapKey(msg)
+	case modeScan:
+		return m.handleScanKey(msg)
 	}
 	m.notice = ""
 

@@ -76,10 +76,8 @@ func (m Model) View() string {
 	}
 	// The tabs, short when the screen is narrow, then the display filter: it
 	// hides rows, so it must never be the part that gets cut off.
-	title := style.Title.Render("observe") + " " + m.tabBar(false) + " "
-	if lipgloss.Width(title) > m.width/2 {
-		title = style.Title.Render("observe") + " " + m.tabBar(true) + " "
-	}
+	title := style.Title.Render("observe") + " " + m.tabBar(m.shortTabs()) + " "
+
 	if m.filter != nil {
 		title += style.Warn.Render("display filter "+m.filter.String()) + style.Dim.Render(" · ")
 	}
@@ -119,6 +117,9 @@ func (m Model) View() string {
 	b.WriteString(m.bottomLine())
 	if m.mode == modeOptions {
 		return widget.Overlay(b.String(), m.optionsView(), m.width)
+	}
+	if m.mode == modeScan {
+		return widget.Overlay(b.String(), m.scanView(), m.width)
 	}
 	return b.String()
 }
@@ -168,6 +169,8 @@ func (m Model) bottomLine() string {
 		line = style.Dim.Render(m.trafficHelp())
 	case m.mode == modeMap:
 		line = style.Dim.Render(m.mapHelp())
+	case m.mode == modeScan:
+		line = style.Dim.Render(m.scanHelp())
 	default:
 		line = style.Dim.Render(m.helpLine())
 	}

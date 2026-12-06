@@ -13,6 +13,7 @@ import (
 	"github.com/Alfredsson418/observe/internal/ui/style"
 	"github.com/Alfredsson418/observe/internal/ui/widget"
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 )
 
 // totals are what the tabs other than Packets count: per program, per
@@ -105,7 +106,7 @@ func (m Model) tab() mode {
 	switch {
 	case slices.Contains(m.tabs(), m.mode):
 		return m.mode
-	case m.mode == modeOptions || m.mode == modeFilter:
+	case m.mode == modeOptions || m.mode == modeFilter || m.mode == modeScan:
 		return m.under
 	}
 	return modeNormal
@@ -173,20 +174,45 @@ func (m Model) switchTab(delta int) (tea.Model, tea.Cmd) {
 // field belong to the tab they were opened over (see tab), the other
 // prompts to the packet list's.
 func (m Model) tabBar(short bool) string {
-	current := m.tab()
 	var b strings.Builder
 	for _, t := range m.tabs() {
-		name := tabNames[t][0]
-		if short {
-			name = tabNames[t][1]
-		}
-		if t == current {
-			b.WriteString(style.TabActive.Render("[" + name + "]"))
-		} else {
-			b.WriteString(style.TabIdle.Render(name))
-		}
+		b.WriteString(m.tabLabel(t, short))
 	}
 	return b.String() + style.Dim.Render("│")
+}
+
+// tabLabel returns tab t's name as the tab bar draws it: short if short is
+// true, highlighted and in brackets when it is the tab on screen.
+func (m Model) tabLabel(t mode, short bool) string {
+	name := tabNames[t][0]
+	if short {
+		name = tabNames[t][1]
+	}
+	if t == m.tab() {
+		return style.TabActive.Render("[" + name + "]")
+	}
+	return style.TabIdle.Render(name)
+}
+
+// shortTabs reports whether the title line uses the short tab names: when
+// the full ones would take more than half the width.
+func (m Model) shortTabs() bool {
+	return lipgloss.Width(style.Title.Render("observe")+" "+m.tabBar(false)+" ") > m.width/2
+}
+
+// tabAt returns the tab drawn at column x of the title line, and false if
+// x is on no tab.
+func (m Model) tabAt(x int) (mode, bool) {
+	short := m.shortTabs()
+	at := lipgloss.Width(style.Title.Render("observe")) + 1
+	for _, t := range m.tabs() {
+		w := lipgloss.Width(m.tabLabel(t, short))
+		if x >= at && x < at+w {
+			return t, true
+		}
+		at += w
+	}
+	return 0, false
 }
 
 // tableKey handles key, a key press in a view of totals, if it is one they

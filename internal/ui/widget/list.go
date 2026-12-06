@@ -81,6 +81,20 @@ func (l *List) SetHeight(h int) {
 	l.scroll()
 }
 
+// Height returns how many lines the list takes, its header included.
+func (l *List) Height() int { return l.height }
+
+// RowAt returns the index of the row drawn on line y of the list's view
+// (0 is the header's first line), and false if y shows no row: the header,
+// blank lines under the last row, or outside the list.
+func (l *List) RowAt(y int) (int, bool) {
+	i := l.offset + y - headerLines
+	if y < headerLines || y >= l.height || i >= len(l.rows) {
+		return 0, false
+	}
+	return i, true
+}
+
 // bodyHeight returns how many rows fit under the header, at least 1.
 func (l *List) bodyHeight() int { return max(l.height-headerLines, 1) }
 

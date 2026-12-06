@@ -7,6 +7,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/Alfredsson418/observe/internal/config"
+	"github.com/Alfredsson418/observe/internal/scan"
 	"github.com/Alfredsson418/observe/internal/ui/widget"
 )
 
@@ -22,9 +23,13 @@ type Prefs struct {
 }
 
 // KnownIDs returns the ids the settings file may use for classes of
-// traffic and for columns, for config.Load to check the file against.
+// traffic and for columns, and how to check ports to scan, for config.Load
+// to check the file against.
 func KnownIDs() config.Known {
-	return config.Known{Classes: widget.ClassIDs(), Columns: ColumnIDs()}
+	return config.Known{Classes: widget.ClassIDs(), Columns: ColumnIDs(), Ports: func(s string) error {
+		_, err := scan.ParsePorts(s)
+		return err
+	}}
 }
 
 // orDefault returns p, or new Prefs holding the default settings and no
@@ -60,7 +65,7 @@ func sameSettings(a, b config.Config) bool {
 		slices.Equal(a.Columns, b.Columns) &&
 		a.MaxPackets == b.MaxPackets && a.DiskCache == b.DiskCache &&
 		maps.Equal(a.Classes, b.Classes) &&
-		slices.Equal(a.Rules, b.Rules)
+		slices.Equal(a.Rules, b.Rules) && a.Scan == b.Scan
 }
 
 // storeSettings copies the options popup's settings from the packet list
@@ -71,6 +76,7 @@ func (m *Model) storeSettings() tea.Cmd {
 	cfg.Hostnames = m.hostnames
 	cfg.Columns = columnSetting(m.columns)
 	cfg.MaxPackets, cfg.DiskCache = m.maxPackets, m.diskCache
+	cfg.Scan = m.scanForm.settings()
 	if sameSettings(cfg, m.prefs.Config) {
 		return nil
 	}

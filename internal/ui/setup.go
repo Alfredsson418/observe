@@ -21,6 +21,10 @@ type Opener func(iface, filter string) (Source, error)
 // interface list: title, blank, blank, filter, blank and help.
 const setupFixedLines = 6
 
+// setupListTop is the line the setup screen's first interface is on,
+// under the title and a blank line.
+const setupListTop = 2
+
 // Setup is the screen shown when observe starts without arguments. The user
 // picks an interface and optionally types a filter; Enter opens the capture
 // and switches to the packet view. It implements tea.Model.
@@ -74,6 +78,9 @@ func (s Setup) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyMsg:
 		return s.handleKey(msg)
 	case tea.MouseMsg:
+		if x, y, ok := clickAt(msg); ok {
+			return s.click(x, y)
+		}
 		return scrollWheel(s, msg)
 	}
 	var cmd tea.Cmd

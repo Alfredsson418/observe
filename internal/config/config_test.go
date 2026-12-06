@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -13,6 +14,12 @@ import (
 var ids = Known{
 	Classes: []string{"tcp", "tls", "http", "tcp_control", "tcp_reset", "tcp_problem", "udp", "dns", "icmp", "icmp_error", "arp", "malformed"},
 	Columns: []string{"no", "time", "source", "destination", "proto", "process", "length", "captured", "ttl", "flags", "problem", "info"},
+	Ports: func(s string) error {
+		if strings.ContainsAny(s, "abcdefghijklmnopqrstuvwxyz") || strings.TrimSpace(s) == "" {
+			return errors.New("ports are numbers")
+		}
+		return nil
+	},
 }
 
 // TestDefaultIsValid checks that default.jsonc parses, passes validation and
@@ -26,6 +33,9 @@ func TestDefaultIsValid(t *testing.T) {
 		if _, ok := d.Classes[id]; !ok {
 			t.Errorf("default.jsonc has no entry for class %q", id)
 		}
+	}
+	if s := d.Scan; s.Ports != "1-1024" || !s.TCP || s.UDP || !s.Random || s.Parallel != 100 {
+		t.Errorf("unexpected scan defaults: %+v", s)
 	}
 	if !d.Colours || d.PortNames[53] != "DNS" || len(d.Rules) != 0 {
 		t.Errorf("unexpected defaults: %+v", d)
@@ -58,7 +68,8 @@ func TestLoadKeepsDefaultsForMissingSettings(t *testing.T) {
 	path := writeFile(t, `{
 		"colours": false,
 		"classes": { "dns": { "enabled": false, "light": "1", "dark": "2" } },
-		"colour_rules": [ { "port": 8080, "colour": "green" } ]
+		"colour_rules": [ { "port": 8080, "colour": "green" } ],
+		"scan": { "udp": true }
 	}`)
 	cfg, created, err := Load(path, ids)
 	if err != nil || created {
@@ -69,6 +80,9 @@ func TestLoadKeepsDefaultsForMissingSettings(t *testing.T) {
 	}
 	if cfg.Classes["tcp"] != Default().Classes["tcp"] || len(cfg.Palette) != len(Default().Palette) {
 		t.Error("settings missing from the file should keep their defaults")
+	}
+	if !cfg.Scan.UDP || cfg.Scan.Ports != Default().Scan.Ports || !cfg.Scan.TCP {
+		t.Errorf("scan settings missing from the file should keep their defaults: %+v", cfg.Scan)
 	}
 	if len(cfg.Rules) != 1 || cfg.Rules[0].Port != 8080 {
 		t.Errorf("colour rules: %+v", cfg.Rules)
@@ -131,6 +145,10 @@ func TestLoadErrors(t *testing.T) {
 		{"too many packets", `{"max_packets": 100000000}`, "out of range"},
 		{"unknown column", `{"columns": ["no", "size"]}`, `unknown column "size"`},
 		{"repeated column", `{"columns": ["info", "no", "info"]}`, `"info" is listed twice`},
+		{"no parallel probes", `{"scan": {"parallel": 0}}`, "scan: parallel 0 is out of range"},
+		{"short timeout", `{"scan": {"timeout_ms": 1}}`, "scan: timeout_ms 1 is out of range"},
+		{"negative delay", `{"scan": {"delay_ms": -5}}`, "scan: delay_ms -5 is out of range"},
+		{"bad scan ports", `{"scan": {"ports": "http"}}`, "scan: ports are numbers"},
 	}
 	for _, tt := range tests {
 		path := writeFile(t, tt.body)

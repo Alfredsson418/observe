@@ -70,6 +70,17 @@ const (
 	mapSidePanelMin = 100
 	mapPanelMax     = 46
 	mapPanelLines   = 8
+	// maxScanPerTick is how many port scan results a tick takes in at most.
+	maxScanPerTick = 5000
+)
+
+// The steps ←/→ go through in the scan popup, smallest first: probes at
+// once, and milliseconds a probe waits and between probes. The settings
+// file allows any value in config's ranges.
+var (
+	scanParallelSteps = []int{1, 5, 10, 25, 50, 100, 250, 500, 1000}
+	scanTimeoutSteps  = []int{100, 250, 500, 1000, 2000, 5000, 10000}
+	scanDelaySteps    = []int{0, 1, 5, 10, 25, 50, 100, 250, 500, 1000}
 )
 
 // maxPacketSteps are the memory limits ←/→ step through in the options

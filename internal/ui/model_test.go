@@ -82,7 +82,7 @@ func stripANSI(s string) string {
 func TestWayOutAlwaysShown(t *testing.T) {
 	back := func() tea.Model { return NewSetup(testDevices, nil, nil) }
 	for _, width := range []int{50, 80, 100, 120, 200} {
-		for _, keys := range [][]string{nil, {"s"}, {"s", "esc"}, {"enter"}, {"enter", "tab"}, {"o"}, {"right"}, {"left"}, {"right", "v"}, {"right", "o"}, {"right", "/"}} {
+		for _, keys := range [][]string{nil, {"s"}, {"s", "esc"}, {"enter"}, {"enter", "tab"}, {"o"}, {"right"}, {"left"}, {"right", "v"}, {"right", "o"}, {"right", "/"}, {"left", "p"}} {
 			m, _ := stoppable(t, 3, back)
 			m = send(m, tea.WindowSizeMsg{Width: width, Height: 24})
 			for _, k := range keys {
@@ -97,6 +97,13 @@ func TestWayOutAlwaysShown(t *testing.T) {
 				// Letters type into the filter field here, so the way out is esc.
 				if !strings.Contains(line, "esc close options") {
 					t.Errorf("width %d: options popup doesn't say how to close it: %q", width, line)
+				}
+				continue
+			}
+			if m.mode == modeScan {
+				// The ports field takes letters, so the way out is esc.
+				if !strings.Contains(line, "esc close") {
+					t.Errorf("width %d: scan popup doesn't say how to close it: %q", width, line)
 				}
 				continue
 			}

@@ -74,10 +74,23 @@ func (r Rule) What() string {
 }
 
 // Known lists the ids the settings file may use that the UI defines, for
-// Validate: the classes of traffic and the packet list's columns.
+// Validate: the classes of traffic and the packet list's columns, and how
+// to check a list of ports to scan (nil checks nothing).
 type Known struct {
 	Classes []string
 	Columns []string
+	Ports   func(string) error
+}
+
+// Scan is how the Map tab scans a host for open ports.
+type Scan struct {
+	Ports     string `json:"ports"`      // e.g. "1-1024" or "22,80,443"
+	TCP       bool   `json:"tcp"`        // try TCP ports
+	UDP       bool   `json:"udp"`        // try UDP ports
+	Random    bool   `json:"random"`     // in random order rather than in order
+	Parallel  int    `json:"parallel"`   // probes at once
+	TimeoutMS int    `json:"timeout_ms"` // how long a probe waits for an answer
+	DelayMS   int    `json:"delay_ms"`   // the least time between starting two probes
 }
 
 // Config is the whole settings file.
@@ -91,6 +104,7 @@ type Config struct {
 	Palette    []PaletteColour   `json:"palette"`      // colours rules can use
 	Rules      []Rule            `json:"colour_rules"` // first match wins
 	PortNames  map[uint16]string `json:"port_names"`   // names that beat /etc/services
+	Scan       Scan              `json:"scan"`         // port scans from the Map tab
 }
 
 // Default returns the default settings from default.jsonc. It panics if
@@ -229,8 +243,37 @@ const (
 	MaxPackets = 10_000_000
 )
 
+// The ranges a scan's settings must be in: probes at once (more could run
+// out of open files), and milliseconds a probe waits and between probes.
+const (
+	MaxScanParallel = 1000
+	MinScanTimeout  = 50
+	MaxScanTimeout  = 60_000
+	MaxScanDelay    = 60_000
+)
+
+// check returns what is wrong with scan settings s, or nil: a number out
+// of range, or ports that checkPorts (if not nil) rejects.
+func (s Scan) check(checkPorts func(string) error) error {
+	switch {
+	case s.Parallel < 1 || s.Parallel > MaxScanParallel:
+		return fmt.Errorf("scan: parallel %d is out of range; use 1 to %d", s.Parallel, MaxScanParallel)
+	case s.TimeoutMS < MinScanTimeout || s.TimeoutMS > MaxScanTimeout:
+		return fmt.Errorf("scan: timeout_ms %d is out of range; use %d to %d", s.TimeoutMS, MinScanTimeout, MaxScanTimeout)
+	case s.DelayMS < 0 || s.DelayMS > MaxScanDelay:
+		return fmt.Errorf("scan: delay_ms %d is out of range; use 0 to %d", s.DelayMS, MaxScanDelay)
+	}
+	if checkPorts != nil {
+		if err := checkPorts(s.Ports); err != nil {
+			return fmt.Errorf("scan: %w", err)
+		}
+	}
+	return nil
+}
+
 // Validate checks c for mistakes a user could make when editing the file:
-// max_packets out of range,
+// max_packets out of range, scan settings out of range or with ports
+// known.Ports rejects,
 // classes not in known.Classes, columns not in known.Columns (or none, or
 // one twice), bad colour values, an empty or ambiguous palette,
 // and colour rules that don't have exactly one of port, protocol and
@@ -264,6 +307,9 @@ func (c Config) Validate(known Known) error {
 
 	if c.MaxPackets < MinPackets || c.MaxPackets > MaxPackets {
 		return fmt.Errorf("max_packets: %d is out of range; use %d to %d", c.MaxPackets, MinPackets, MaxPackets)
+	}
+	if err := c.Scan.check(known.Ports); err != nil {
+		return err
 	}
 
 	if len(c.Palette) == 0 {

@@ -109,13 +109,21 @@ type GraphLook struct {
 	Dim    int
 }
 
+// Box is where a node's label was drawn: its first cell, column X of line
+// Y, and how many cells wide it is.
+type Box struct{ X, Y, W int }
+
+// Contains reports whether cell x of line y is inside b.
+func (b Box) Contains(x, y int) bool { return y == b.Y && x >= b.X && x < b.X+b.W }
+
 // DrawGraph draws nodes at places pos (from Graph.Place) joined by links
 // on c, which fills the drawing. Each node is its label from labels, cut
 // to labelW cells and centred on its place, moved a line or two when
 // another label is in the way. The picked node (an index, -1 for none) is
 // drawn last, and so are its lines, so nothing covers them. look gives the
-// colours. It returns nothing.
-func DrawGraph(c *Canvas, pos []Point, links [][2]int, labels []string, picked, labelW int, look GraphLook) {
+// colours. It returns where each node's label went, for finding the node
+// under a mouse click.
+func DrawGraph(c *Canvas, pos []Point, links [][2]int, labels []string, picked, labelW int, look GraphLook) []Box {
 	w, h := c.Size()
 	margin := min(labelW/2, w/4)
 	places := make([][2]int, len(pos)) // cell column and row per node
@@ -145,6 +153,7 @@ func DrawGraph(c *Canvas, pos []Point, links [][2]int, labels []string, picked, 
 	if picked >= 0 && picked < len(pos) {
 		order = append(order, picked)
 	}
+	boxes := make([]Box, len(pos))
 	for _, i := range order {
 		label := " " + runewidth.Truncate(labels[i], labelW, "…") + " "
 		lw := runewidth.StringWidth(label)
@@ -154,7 +163,9 @@ func DrawGraph(c *Canvas, pos []Point, links [][2]int, labels []string, picked, 
 			st = look.Picked
 		}
 		c.Text(x, y, label, st)
+		boxes[i] = Box{X: x, Y: y, W: lw}
 	}
+	return boxes
 }
 
 // freeSpot returns where on c to put a label lw cells wide that belongs at

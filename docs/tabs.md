@@ -55,7 +55,7 @@ latest rate. `+`/`-` zoom, `[`/`]` move through the last hour.
 
 The local network: this machine (green), the gateway (yellow), other hosts
 on the link, and everything beyond the gateway as one **internet** node.
-observe works it out from the traffic, sending nothing:
+observe works it out from the traffic, sending nothing (until you scan):
 
 - A host is local if it answered ARP, sent from its own MAC address, or is
   in the capture interface's network.
@@ -70,3 +70,21 @@ hosts.
 
 `tab` picks one of the host's services, so `enter` filters to
 `host IP and tcp port N` instead of the whole host.
+
+### Port scan
+
+`p` scans the picked host for open ports. This sends packets to it, so only
+scan hosts you are allowed to. A popup sets:
+
+- **Ports:** numbers and ranges, e.g. `1-1024` or `22,80,8000-8100`
+- **TCP / UDP:** TCP connects to each port; UDP sends an empty datagram
+- **Random order**
+- **Parallel:** probes at once
+- **Timeout:** how long a probe waits
+- **Delay:** the least time between probes, to go easy on the host
+
+`enter` starts the scan, which runs in the background; `x` stops it. The
+panel shows progress and the open ports. A TCP port is `open`, `closed` or
+`filtered` (no answer). UDP ports often ignore an empty datagram, so a UDP
+port without an answer shows as `open|filtered`. The settings are saved, and
+their defaults are under `scan` in the settings file.

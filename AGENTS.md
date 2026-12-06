@@ -59,6 +59,8 @@ internal/capture/
 internal/procs/
   procs.go                  Watcher: polls lsof, maps local ports to processes (Table)
   globals.go                RefreshInterval
+internal/scan/
+  scan.go                   Start: probes a host's TCP/UDP ports in the background (Results, Stop); ParsePorts
 internal/config/
   default.jsonc             every default setting; embedded, and written out as the user's file
   config.go                 Config: Load (merges the file over the defaults), Validate, Save, Path
@@ -80,9 +82,10 @@ internal/ui/
   traffic.go                the Traffic tab: timeline (per-second ring in totals) and its chart, zoom and scroll
   netmap.go                 what the Map tab knows: hosts, MACs and ARP in totals, gatewayMAC, roles, services
   mapview.go                the Map tab: refreshMap (nodes, links, steady layout), the drawing and panel, keys
+  scanview.go               the scan popup (p on the Map tab), running a scan (drainScan, stopScan), its panel lines
   tables.go                 the tabs (tabs, switchTab, tabBar) and what the views of totals share: totals, tableList, tableKey
   columns.go                the packet list's columns: columnInfo, the user's choice and order, widths, cells
-  mouse.go                  scrollWheel: the mouse wheel as arrow keys
+  mouse.go                  scrollWheel (the wheel as arrow keys) and click: tabs, rows, graph hosts, the detail pane
   version.go                buildCommit (from the binary's build info) and titleLine, which puts it top right
   options.go                the analysis options popup (o)
   prefs.go                  Prefs (settings + file path, shared by pointer); saves popup changes
@@ -110,9 +113,9 @@ Packages depend one way only. `packet` is at the bottom and imports
 nothing of ours; `filter`, `analyze` and `pcapfile` import only `packet`;
 `capture` imports those four. `ui/style` imports nothing of ours,
 `ui/widget` imports `style`, `packet` and `config`, and `ui` imports
-those and `capture`, `filter` and `pcapfile` (`analyze` only in tests).
-`main` imports `ui`, `capture`, `packet`, `config` and `procs`. `config`
-and `procs` import nothing of ours, and the capture side (`packet` up to
+those and `capture`, `filter`, `pcapfile` and `scan` (`analyze` only in
+tests). `main` imports `ui`, `capture`, `packet`, `config` and `procs`.
+`config`, `procs` and `scan` import nothing of ours, and the capture side (`packet` up to
 `capture`) never imports `ui`, `config` or `procs`; tests aside: a
 package's external tests (`package x_test`) may import packages above it,
 as `pcapfile`'s tests read files back with `capture.OpenFile`, and
@@ -262,8 +265,11 @@ no screen goes in `ui/widget`.
   its background colour in `run` (main.go) before Bubble Tea starts, because
   asked later the answer races the key reader (macOS Terminal is slow enough
   to show it). The mouse wheel is read by observe and turned into arrow keys
-  by `scrollWheel` (mouse.go): every screen's `Update` must pass
-  `tea.MouseMsg` to it. macOS Terminal never sends PgUp/PgDn/Home/End, so
+  by `scrollWheel` (mouse.go), and a left click goes to that screen's
+  `click`: every screen's `Update` must pass `tea.MouseMsg` to them. A
+  click finds what is under it from the same code that draws it
+  (`tabAt`, `List.RowAt`, the boxes `DrawGraph` returns), so a new
+  clickable part needs that, not separately computed positions. macOS Terminal never sends PgUp/PgDn/Home/End, so
   every action on those keys needs a letter key too.
 - **New keys:** handle them in that screen's `handleKey`, add them to its
   `helpLine()`, `docs/keys.md`, and `model_test.go` or `setup_test.go`.

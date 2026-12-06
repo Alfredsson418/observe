@@ -34,6 +34,7 @@ rewrites the values that changed.
 | `classes` | per kind of traffic (`tcp`, `tls`, `http`, `tcp_control`, `tcp_reset`, `tcp_problem`, `udp`, `dns`, `icmp`, `icmp_error`, `arp`, `malformed`): `enabled`, `light`, `dark`, optional `background` |
 | `palette` | the colours rules can use, in the order `←`/`→` cycles them |
 | `colour_rules` | each `"port"`, `"process"` or `"protocol"` with a `"colour"` from the palette |
+| `scan` | port scans from the Map tab: `ports`, `tcp`, `udp`, `random`, `parallel` (1 to 1000), `timeout_ms` (50 to 60000), `delay_ms` (0 to 60000) |
 | `port_names` | port names that override `/etc/services`, e.g. `"53": "DNS"` |
 
 Colours are hex (`"#ff5f5f"`) or ANSI 256 numbers. `light` is for light

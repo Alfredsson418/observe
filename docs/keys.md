@@ -53,6 +53,11 @@ Conversations graph (`v`), Map:
 | `g`/`G` (`Home`/`End`) | pick the first or last |
 | `v` | Conversations: switch between table and graph |
 | `tab`/`shift+tab` (`l`/`h`) | Map: step through the picked host's services |
+| `p` | Map: scan the picked host's ports (see [tabs.md](tabs.md#port-scan)) |
+| `x` | Map: stop the scan |
+
+Scan popup: `↑`/`↓` move, `space` toggles, `←`/`→` change a number,
+`enter` starts, `esc` closes.
 
 Traffic:
 
@@ -62,6 +67,13 @@ Traffic:
 | `+`/`-` | zoom in / out |
 | `[`/`]` | earlier / later |
 | `G`/`End` | back to now |
+
+## Mouse
+
+- Click a tab to open it.
+- Click a row, an interface or a host on a graph or the map to select it;
+  click it again to do what `enter` does.
+- Click the detail pane to scroll it with the keys, and the list to go back.
 
 ## Options popup
 

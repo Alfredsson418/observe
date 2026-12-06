@@ -53,7 +53,7 @@ Live capture needs root, or Wireshark's ChmodBPF on macOS.
 | Protocols | traffic per protocol, with share and rate |
 | DNS | names looked up, their answers and answer times |
 | Traffic | bytes or packets per second over time, with problem marks |
-| Map | the local network around the gateway, and each host's services |
+| Map | the local network around the gateway, each host's services, and port scans (`p`) |
 
 `←`/`→` switch tabs and `esc` goes back to Packets. On every tab, `enter`
 filters the packet list to the selected row, and `/` and `o` set the display
@@ -73,7 +73,8 @@ filter and options. See [docs/tabs.md](docs/tabs.md).
 | `b` | back to the setup screen |
 | `q` | quit |
 
-All keys: [docs/keys.md](docs/keys.md).
+You can also click tabs, rows and hosts; a second click does what `enter`
+does. All keys: [docs/keys.md](docs/keys.md).
 
 ## Filters
 
