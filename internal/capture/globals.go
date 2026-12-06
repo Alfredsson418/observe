@@ -1,0 +1,23 @@
+// Fixed values for capturing and decoding, kept in one place. User settings
+// live in the config file instead; these are limits and system paths that
+// users don't need to change.
+
+package capture
+
+import "time"
+
+// DefaultSnaplen is the most bytes kept per packet unless the user asks
+// otherwise (-s): enough for any normal frame.
+const DefaultSnaplen = 65535
+
+// readTimeout is how long one read from a live interface waits for a
+// packet. It is short so that Run notices Stop promptly on a quiet network.
+const readTimeout = 250 * time.Millisecond
+
+// filterSnaplen is the largest packet a display filter is compiled to look
+// into; it only needs to cover every snapshot length observe captures with.
+const filterSnaplen = 262144
+
+// ServicesPath is the usual place of the services database, services(5),
+// which names ports.
+const ServicesPath = "/etc/services"

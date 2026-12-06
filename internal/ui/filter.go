@@ -1,0 +1,93 @@
+// The display filter typed with /: it hides rows without discarding
+// packets.
+
+package ui
+
+import (
+	"fmt"
+
+	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/Alfredsson418/observe/internal/capture"
+)
+
+// openFilter opens the display filter field, filled in with the current
+// filter. It returns the updated model and the command that starts the
+// field's cursor blinking.
+func (m Model) openFilter() (tea.Model, tea.Cmd) {
+	m.mode, m.filterErr = modeFilter, ""
+	m.input.SetValue(m.filter.String())
+	m.input.CursorEnd()
+	return m, m.input.Focus()
+}
+
+// handleFilterKey edits the display filter with key press msg, checking the
+// expression after every change so mistakes show while typing. Enter applies
+// a valid expression (empty shows everything) and closes the field; an
+// invalid one keeps the field open with the error. Esc closes the field and
+// keeps the old filter. It returns the next model and command.
+func (m Model) handleFilterKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case "enter":
+		f, err := capture.NewDisplayFilter(m.input.Value(), m.src.LinkType())
+		if err != nil {
+			m.filterErr = err.Error()
+			return m, nil
+		}
+		m.mode, m.filterErr = modeNormal, ""
+		m.input.Blur()
+		m.applyFilter(f)
+		if f == nil {
+			m.notice = "display filter cleared"
+		} else {
+			m.notice = fmt.Sprintf("showing %d of %d packets", len(m.shown), len(m.packets))
+		}
+		m.noticeErr = false
+		return m, nil
+	case "esc":
+		m.mode, m.filterErr = modeNormal, ""
+		m.input.Blur()
+		return m, nil
+	}
+	var cmd tea.Cmd
+	m.input, cmd = m.input.Update(msg)
+	m.filterErr = ""
+	if _, err := capture.NewDisplayFilter(m.input.Value(), m.src.LinkType()); err != nil {
+		m.filterErr = err.Error()
+	}
+	return m, cmd
+}
+
+// applyFilter makes f the display filter (nil shows everything) and rebuilds
+// the table from all held packets; nothing is discarded. When following, the
+// cursor goes to the newest shown packet. Otherwise it stays on the packet
+// it was on if that is still shown, or else moves to the next shown packet
+// after it (or the last one). It returns nothing.
+func (m *Model) applyFilter(f *capture.DisplayFilter) {
+	prev, hadSelection := m.selected()
+	m.filter = f
+	m.shown, m.shownRows = nil, nil
+	for i, p := range m.packets {
+		if f.Match(p) {
+			m.shown = append(m.shown, i)
+			m.shownRows = append(m.shownRows, m.rows[i])
+		}
+	}
+	m.list.SetRows(m.shownRows)
+	switch {
+	case m.follow:
+		m.list.GotoBottom()
+	case hadSelection:
+		at := len(m.shown) - 1
+		for j, i := range m.shown {
+			if m.packets[i].No >= prev.No {
+				at = j
+				break
+			}
+		}
+		m.list.SetCursor(max(at, 0))
+	default:
+		m.list.SetCursor(0)
+	}
+	m.refreshDetail(false)
+}

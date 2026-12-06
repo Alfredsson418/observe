@@ -14,16 +14,12 @@ import (
 )
 
 // stoppable returns a packet view fed by the returned channel, holding n
-// packets, sized 120x30, with a real (empty) source behind it so Stop works.
-// If back is not nil, b returns to the screen it builds.
+// packets, sized 120x30, with a fake source behind it. If back is not nil,
+// b returns to the screen it builds.
 func stoppable(t *testing.T, n int, back func() tea.Model) (Model, chan capture.Packet) {
 	t.Helper()
-	src, err := capture.OpenFile(emptyPcap(t), "")
-	if err != nil {
-		t.Fatal(err)
-	}
 	ch := make(chan capture.Packet, 100)
-	m := New(src, ch, nil)
+	m := New(newFakeSource("test0", ""), ch, nil)
 	m.back = back
 	m = send(m, tea.WindowSizeMsg{Width: 120, Height: 30})
 	feed(ch, 1, n)
@@ -169,7 +165,7 @@ func TestSaveFile(t *testing.T) {
 	if isQuit(cmd) || !strings.Contains(next.View(), "saved 3 packets") {
 		t.Fatalf("unexpected result:\n%s", next.View())
 	}
-	src, err := capture.OpenFile(path, "")
+	src, err := capture.OpenFile(path, "", nil)
 	if err != nil {
 		t.Fatalf("saved file can't be read: %v", err)
 	}
@@ -256,16 +252,14 @@ func TestBackToSetup(t *testing.T) {
 // TestSetupBackKeepsChoices checks that going back from a capture started on
 // the setup screen shows that screen again with the same choices.
 func TestSetupBackKeepsChoices(t *testing.T) {
-	path := emptyPcap(t)
-	open := func(_, filter string) (*capture.Source, error) { return capture.OpenFile(path, filter) }
-
-	var m tea.Model = NewSetup(testDevices, open, nil)
+	var opened []*fakeSource
+	var m tea.Model = NewSetup(testDevices, fakeOpener(&opened), nil)
 	m, _ = m.Update(tea.WindowSizeMsg{Width: 100, Height: 24})
 	m, _ = press(m, "j", "/")
 	m, _ = press(m, typeText("udp")...)
 	m, _ = press(m, "enter")
-	if _, ok := m.(Model); !ok {
-		t.Fatalf("capture didn't start: %T", m)
+	if _, ok := m.(Model); !ok || len(opened) != 1 || opened[0].filter != "udp" {
+		t.Fatalf("capture didn't start with the typed filter: %T", m)
 	}
 
 	m, _ = press(m, "b")
@@ -318,7 +312,7 @@ func feed(ch chan capture.Packet, from, n int) {
 // the capture stopping.
 func TestModelFlow(t *testing.T) {
 	ch := make(chan capture.Packet, 100)
-	m := New(&capture.Source{Interface: "test0"}, ch, nil)
+	m := New(newFakeSource("test0", ""), ch, nil)
 	m = send(m, tea.WindowSizeMsg{Width: 120, Height: 30})
 
 	feed(ch, 1, 10)

@@ -96,7 +96,7 @@ func TestSetupScrollsLongList(t *testing.T) {
 // trimmed filter. A failing opener leaves the setup screen showing the error.
 func TestSetupFilterEditing(t *testing.T) {
 	var gotIface, gotFilter string
-	open := func(iface, filter string) (*capture.Source, error) {
+	open := func(iface, filter string) (Source, error) {
 		gotIface, gotFilter = iface, filter
 		return nil, errors.New("permission denied")
 	}
@@ -131,10 +131,8 @@ func TestSetupFilterEditing(t *testing.T) {
 // TestSetupStartsCapture checks that a successful open switches to the
 // packet view, already sized to the terminal.
 func TestSetupStartsCapture(t *testing.T) {
-	path := emptyPcap(t)
-	open := func(_, filter string) (*capture.Source, error) { return capture.OpenFile(path, filter) }
-
-	var m tea.Model = NewSetup(testDevices, open, nil)
+	var opened []*fakeSource
+	var m tea.Model = NewSetup(testDevices, fakeOpener(&opened), nil)
 	m, _ = m.Update(tea.WindowSizeMsg{Width: 100, Height: 24})
 	m, cmd := press(m, "enter")
 
@@ -145,7 +143,8 @@ func TestSetupStartsCapture(t *testing.T) {
 	if cmd == nil {
 		t.Fatal("packet view should return its tick command")
 	}
-	if pv.width != 100 || pv.src.Interface != path || !strings.Contains(pv.View(), "file empty.pcap") {
+	name := testDevices[capture.DefaultIndex(testDevices)].Name
+	if pv.width != 100 || pv.src != Source(opened[0]) || !strings.Contains(pv.View(), "interface "+name) {
 		t.Fatalf("packet view not sized or not showing the source:\n%s", pv.View())
 	}
 	pv.src.Stop()

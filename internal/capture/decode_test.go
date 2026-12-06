@@ -29,10 +29,14 @@ func build(t *testing.T, ls ...gopacket.SerializableLayer) []byte {
 }
 
 // decode returns the Packet that Run would produce for the Ethernet frame
-// data, with its list columns filled in by summarize.
-func decode(data []byte) Packet {
+// data, with its list columns filled in by summarize, naming ports with the
+// default overrides only.
+func decode(data []byte) Packet { return decodeWith(data, testNames("")) }
+
+// decodeWith is decode with the port names names.
+func decodeWith(data []byte, names *PortNames) Packet {
 	p := Packet{Data: data, Length: len(data), LinkType: layers.LinkTypeEthernet}
-	summarize(&p, gopacket.NewPacket(data, p.LinkType, gopacket.Default))
+	summarize(&p, gopacket.NewPacket(data, p.LinkType, gopacket.Default), names)
 	return p
 }
 
@@ -103,7 +107,7 @@ func TestSummarizeARP(t *testing.T) {
 // TestClassify checks that packets get the right Class, and that problems
 // (resets, handshakes, ICMP errors) win over the port-based protocol.
 func TestClassify(t *testing.T) {
-	useServices(t, "http 80/tcp\n")
+	names := testNames("http 80/tcp\n")
 	eth := func() *layers.Ethernet {
 		return &layers.Ethernet{SrcMAC: macA, DstMAC: macB, EthernetType: layers.EthernetTypeIPv4}
 	}
@@ -137,7 +141,7 @@ func TestClassify(t *testing.T) {
 		{"truncated", tcpTo(9999, none)[:20], ClassMalformed},
 	}
 	for _, tt := range tests {
-		if got := decode(tt.data).Class; got != tt.want {
+		if got := decodeWith(tt.data, names).Class; got != tt.want {
 			t.Errorf("%s: class %d, want %d", tt.name, got, tt.want)
 		}
 	}

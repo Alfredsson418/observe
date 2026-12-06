@@ -14,10 +14,6 @@ import (
 	"github.com/Alfredsson418/observe/internal/ui"
 )
 
-// defaultSnaplen is the most bytes kept per packet unless -s says otherwise:
-// enough for any normal frame.
-const defaultSnaplen = 65535
-
 // main starts observe in one of two ways. With no arguments it opens the
 // setup screen, where the user picks an interface and filter. Otherwise it
 // parses the flags, opens a pcap file (-r) or a live capture, and shows the
@@ -30,7 +26,7 @@ func main() {
 	filter := flag.String("f", "", `BPF filter, e.g. "tcp port 443" (may also be given as trailing arguments)`)
 	file := flag.String("r", "", "read packets from a pcap/pcapng file instead of capturing live")
 	list := flag.Bool("l", false, "list available interfaces and exit")
-	snaplen := flag.Int("s", defaultSnaplen, "snapshot length: max bytes captured per packet")
+	snaplen := flag.Int("s", capture.DefaultSnaplen, "snapshot length: max bytes captured per packet")
 	configPath := flag.String("config", "", "settings file (default: ~/.config/observe/config.jsonc)")
 	defaults := flag.Bool("defaults", false, "print the default settings and exit")
 	flag.Usage = func() {
@@ -58,20 +54,21 @@ func main() {
 	}
 
 	prefs := loadPrefs(*configPath)
+	names := portNames(prefs)
 	if *filter == "" && flag.NArg() > 0 {
 		*filter = strings.Join(flag.Args(), " ")
 	}
 	var src *capture.Source
 	var err error
 	if *file != "" {
-		src, err = capture.OpenFile(*file, *filter)
+		src, err = capture.OpenFile(*file, *filter, names)
 	} else {
 		if *iface == "" {
 			if *iface, err = capture.DefaultDevice(); err != nil {
 				fail(err)
 			}
 		}
-		src, err = capture.Open(*iface, *filter, *snaplen)
+		src, err = capture.Open(*iface, *filter, *snaplen, names)
 	}
 	if err != nil {
 		fail(err)
@@ -80,12 +77,12 @@ func main() {
 		// Going back from a capture started with flags: offer the full
 		// setup screen. If listing fails, it shows "no interfaces found".
 		devs, _ := capture.Devices()
-		return ui.NewSetup(devs, openLive, prefs)
+		return ui.NewSetup(devs, liveOpener(names), prefs)
 	}))
 }
 
 // loadPrefs loads the settings file at path, or at config.Path() if path is
-// "", and sets the port-name overrides from it. The first time, it writes
+// "". The first time, it writes
 // the default settings there and says so. It returns the settings for the
 // UI. If the file is broken it exits with status 1, saying how to fix it; if
 // the defaults can't be written it warns and goes on with them.
@@ -105,15 +102,26 @@ func loadPrefs(path string) *ui.Prefs {
 	case err != nil:
 		fail(fmt.Errorf("bad settings file; fix it, or delete it to get the defaults back: %w", err))
 	}
-	capture.Overrides = cfg.PortNames
 	return &ui.Prefs{Config: cfg, Path: path}
 }
 
-// openLive opens a live capture on the interface named iface with the BPF
-// filter filter, keeping up to defaultSnaplen bytes per packet. It returns
-// the source or the error from capture.Open. The setup screen uses it.
-func openLive(iface, filter string) (*capture.Source, error) {
-	return capture.Open(iface, filter, defaultSnaplen)
+// portNames returns the port names captures use: the port_names setting in
+// prefs, which wins, and the system's services database.
+func portNames(prefs *ui.Prefs) *capture.PortNames {
+	return capture.LoadPortNames(prefs.Config.PortNames, capture.ServicesPath)
+}
+
+// liveOpener returns the setup screen's way of starting a capture: a live
+// capture on the chosen interface with the typed BPF filter, keeping up to
+// capture.DefaultSnaplen bytes per packet and naming ports with names.
+func liveOpener(names *capture.PortNames) ui.Opener {
+	return func(iface, filter string) (ui.Source, error) {
+		src, err := capture.Open(iface, filter, capture.DefaultSnaplen, names)
+		if err != nil {
+			return nil, err // not a nil *capture.Source in a non-nil interface
+		}
+		return src, nil
+	}
 }
 
 // runSetup lists the capture interfaces and runs the setup screen, which
@@ -125,7 +133,7 @@ func runSetup(prefs *ui.Prefs) {
 	if err != nil {
 		fail(err)
 	}
-	run(ui.NewSetup(devs, openLive, prefs))
+	run(ui.NewSetup(devs, liveOpener(portNames(prefs)), prefs))
 }
 
 // run shows model m full-screen until the user quits. It exits with status 1

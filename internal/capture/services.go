@@ -6,40 +6,48 @@ import (
 	"os"
 	"strconv"
 	"strings"
-	"sync"
 )
 
-// ServicesPath is the services database used to name ports.
-var ServicesPath = "/etc/services"
-
-// Overrides name ports regardless of transport and take priority over the
-// services database, where the official name is less useful in a packet list
-// (e.g. 53 is "domain" and 67/68 are "bootps"/"bootpc"). It is empty here:
-// the values come from the "port_names" setting in the config file, which
-// main copies in before capturing.
-var Overrides = map[uint16]string{}
-
-type portKey struct {
-	port  uint16
-	proto string // "tcp" or "udp"
+// PortNames names TCP and UDP ports for the Proto column. Overrides, which
+// name a port whatever its transport, win over the services database, whose
+// official names are less useful in a packet list (53 is "domain" there).
+// The zero value and nil name nothing. A PortNames is never changed after it
+// is made, so captures may share one.
+type PortNames struct {
+	overrides map[uint16]string
+	db        map[portKey]string
 }
 
-var (
-	servicesOnce sync.Once
-	services     map[portKey]string
-)
+// portKey is a port and its lowercase transport, "tcp" or "udp".
+type portKey struct {
+	port  uint16
+	proto string
+}
 
-// loadServices reads ServicesPath into the package-level services map. If the
-// file can't be opened it leaves the map empty, so only Overrides name ports.
-// It takes no arguments and returns nothing; call it through servicesOnce.
-func loadServices() {
-	services = map[portKey]string{}
-	f, err := os.Open(ServicesPath)
+// NewPortNames returns port names from overrides (port → name, which win)
+// and the services database read from db, in services(5) format. db may be
+// nil for no database. overrides is copied.
+func NewPortNames(overrides map[uint16]string, db io.Reader) *PortNames {
+	n := &PortNames{overrides: map[uint16]string{}, db: map[portKey]string{}}
+	for port, name := range overrides {
+		n.overrides[port] = name
+	}
+	if db != nil {
+		n.db = parseServices(db)
+	}
+	return n
+}
+
+// LoadPortNames returns port names from overrides and the services database
+// at path, normally ServicesPath. If that file can't be read, only the
+// overrides name ports.
+func LoadPortNames(overrides map[uint16]string, path string) *PortNames {
+	f, err := os.Open(path)
 	if err != nil {
-		return // no database: fall back to plain TCP/UDP labels
+		return NewPortNames(overrides, nil) // no database: plain TCP/UDP labels
 	}
 	defer f.Close()
-	services = parseServices(f)
+	return NewPortNames(overrides, f)
 }
 
 // parseServices reads a services database in services(5) format from r:
@@ -74,28 +82,29 @@ func parseServices(r io.Reader) map[portKey]string {
 	return m
 }
 
-// serviceName returns the name of port for transport proto ("tcp" or "udp").
-// An entry in Overrides wins for either transport; otherwise the services
-// database is consulted, loading it on first use. It returns "" if the port
-// has no name.
-func serviceName(port uint16, proto string) string {
-	if n, ok := Overrides[port]; ok {
-		return n
+// Service returns the name of port for transport proto ("tcp" or "udp"): an
+// override for the port if there is one, otherwise the services database's
+// name. It returns "" if the port has no name or n is nil.
+func (n *PortNames) Service(port uint16, proto string) string {
+	if n == nil {
+		return ""
 	}
-	servicesOnce.Do(loadServices)
-	return services[portKey{port, proto}]
+	if name, ok := n.overrides[port]; ok {
+		return name
+	}
+	return n.db[portKey{port, proto}]
 }
 
-// portName names a connection from its two ports a and b, in either order,
-// for transport proto ("tcp" or "udp"). It tries the lower port first, since
-// that is usually the server, then the higher one. It returns "" if neither
-// port has a name.
-func portName(a, b uint16, proto string) string {
+// Conversation names a connection from its two ports a and b, in either
+// order, for transport proto ("tcp" or "udp"). It tries the lower port
+// first, since that is usually the server, then the higher one. It returns
+// "" if neither port has a name.
+func (n *PortNames) Conversation(a, b uint16, proto string) string {
 	if a > b {
 		a, b = b, a
 	}
-	if n := serviceName(a, proto); n != "" {
-		return n
+	if name := n.Service(a, proto); name != "" {
+		return name
 	}
-	return serviceName(b, proto)
+	return n.Service(b, proto)
 }

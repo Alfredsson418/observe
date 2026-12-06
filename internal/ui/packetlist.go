@@ -208,13 +208,6 @@ func (l *packetList) rowStyle(r row) (lipgloss.Style, bool) {
 // take.
 const headerLines = 2
 
-var (
-	listHeader      = lipgloss.NewStyle().Bold(true)
-	listRule        = lipgloss.NewStyle().Foreground(lipgloss.Color("240"))
-	selectedFocused = lipgloss.NewStyle().Foreground(lipgloss.Color("230")).Background(lipgloss.Color("62"))
-	selectedBlurred = lipgloss.NewStyle().Foreground(lipgloss.Color("230")).Background(lipgloss.Color("238"))
-)
-
 // SetColumns replaces the columns. It returns nothing.
 func (l *packetList) SetColumns(cols []column) { l.cols = cols }
 

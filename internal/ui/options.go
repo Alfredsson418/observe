@@ -300,13 +300,6 @@ func (m *Model) applyOptionsFilter() {
 	}
 }
 
-var (
-	popupBox    = lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(lipgloss.Color("62")).Padding(0, 1)
-	popupTitle  = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("230")).Background(lipgloss.Color("62")).Padding(0, 1)
-	popupHeader = lipgloss.NewStyle().Bold(true)
-	popupCursor = lipgloss.NewStyle().Foreground(lipgloss.Color("62")).Bold(true)
-)
-
 // optionsView returns the popup as a bordered box: the title, then the
 // filter field with its error or result, the colours switch, one checkbox
 // per class (each name in its own colour, dimmed when off), the colour

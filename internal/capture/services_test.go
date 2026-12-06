@@ -3,6 +3,8 @@ package capture
 import (
 	"strings"
 	"testing"
+
+	"github.com/Alfredsson418/observe/internal/config"
 )
 
 const sampleServices = `
@@ -18,21 +20,17 @@ garbage      notaport/tcp
 short
 `
 
-// useServices replaces the services database with one parsed from text, in
-// services(5) format, until test t ends. The machine's own /etc/services is
-// never loaded over it.
-func useServices(t *testing.T, text string) {
-	t.Helper()
-	servicesOnce.Do(func() {}) // make sure the real file is never loaded over ours
-	old := services
-	services = parseServices(strings.NewReader(text))
-	t.Cleanup(func() { services = old })
+// testNames returns port names for tests: the shipped default overrides
+// and a services database parsed from services, in services(5) format,
+// never the machine's own /etc/services.
+func testNames(services string) *PortNames {
+	return NewPortNames(config.Default().PortNames, strings.NewReader(services))
 }
 
 // TestServiceName checks lookups per transport, first-entry-wins, and that
-// Overrides beat the database for both TCP and UDP.
+// overrides beat the database for both TCP and UDP.
 func TestServiceName(t *testing.T) {
-	useServices(t, sampleServices)
+	names := testNames(sampleServices)
 
 	tests := []struct {
 		port  uint16
@@ -51,37 +49,37 @@ func TestServiceName(t *testing.T) {
 		{9999, "tcp", ""},
 	}
 	for _, tt := range tests {
-		if got := serviceName(tt.port, tt.proto); got != tt.want {
-			t.Errorf("serviceName(%d, %s) = %q, want %q", tt.port, tt.proto, got, tt.want)
+		if got := names.Service(tt.port, tt.proto); got != tt.want {
+			t.Errorf("Service(%d, %s) = %q, want %q", tt.port, tt.proto, got, tt.want)
 		}
 	}
 }
 
-// TestPortNamePrefersLowerPort checks that portName tries the lower port
-// first and falls back to the higher one.
-func TestPortNamePrefersLowerPort(t *testing.T) {
-	useServices(t, sampleServices+"pretend   51000/tcp\n")
+// TestConversationPrefersLowerPort checks that Conversation tries the lower
+// port first and falls back to the higher one.
+func TestConversationPrefersLowerPort(t *testing.T) {
+	names := testNames(sampleServices + "pretend   51000/tcp\n")
 
-	if got := portName(51000, 22, "tcp"); got != "SSH" {
+	if got := names.Conversation(51000, 22, "tcp"); got != "SSH" {
 		t.Errorf("got %q, want SSH (lower port first)", got)
 	}
-	if got := portName(9999, 51000, "tcp"); got != "PRETEND" {
+	if got := names.Conversation(9999, 51000, "tcp"); got != "PRETEND" {
 		t.Errorf("got %q, want PRETEND (falls back to higher port)", got)
 	}
 }
 
-// TestMissingServicesFile checks that a missing services file leaves an
-// empty database and that Overrides still apply.
+// TestMissingServicesFile checks that a missing services file leaves only
+// the overrides, and that nil port names name nothing.
 func TestMissingServicesFile(t *testing.T) {
-	old, oldPath := services, ServicesPath
-	t.Cleanup(func() { services, ServicesPath = old, oldPath })
-
-	ServicesPath = t.TempDir() + "/does-not-exist"
-	loadServices()
-	if len(services) != 0 {
-		t.Fatalf("expected empty database, got %d entries", len(services))
+	names := LoadPortNames(map[uint16]string{53: "DNS"}, t.TempDir()+"/does-not-exist")
+	if len(names.db) != 0 {
+		t.Fatalf("expected empty database, got %d entries", len(names.db))
 	}
-	if got := serviceName(53, "udp"); got != "DNS" {
+	if got := names.Service(53, "udp"); got != "DNS" {
 		t.Errorf("overrides should still apply without a services file, got %q", got)
+	}
+	var none *PortNames
+	if got := none.Conversation(53, 22, "tcp"); got != "" {
+		t.Errorf("nil port names should name nothing, got %q", got)
 	}
 }

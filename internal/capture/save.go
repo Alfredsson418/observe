@@ -37,7 +37,7 @@ func WritePcap(path string, packets []Packet) (err error) {
 		}
 	}()
 
-	snaplen := 65535
+	snaplen := DefaultSnaplen
 	for _, p := range packets {
 		snaplen = max(snaplen, len(p.Data))
 	}

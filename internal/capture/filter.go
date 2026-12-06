@@ -9,10 +9,6 @@ import (
 	"github.com/google/gopacket/pcap"
 )
 
-// filterSnaplen is the largest packet a display filter is compiled to look
-// into; it only needs to cover every snapshot length observe captures with.
-const filterSnaplen = 262144
-
 // DisplayFilter decides which captured packets are shown. It uses BPF syntax,
 // like the capture filter, but runs on packets already held in memory, so
 // changing it hides and reveals packets without discarding any. A nil

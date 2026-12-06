@@ -24,15 +24,21 @@ main.go                     no args → setup screen; otherwise flags pick the s
 internal/capture/
   capture.go                Source: open live/file capture, read loop, device listing, DefaultIndex
   decode.go                 summarize() fills list columns; Details()/Hex() for the detail pane
-  services.go               port → name via /etc/services, with Overrides taking priority
+  globals.go                fixed values: snapshot lengths, read timeout, services path
+  services.go               PortNames: port → name from overrides, then /etc/services
   save.go                   WritePcap: save packets to a new pcap file (never overwrites)
   filter.go                 DisplayFilter: BPF matched against held packets (nil matches all)
 internal/config/
-  default.jsonc              every default setting; embedded, and written out as the user's file
+  default.jsonc             every default setting; embedded, and written out as the user's file
   config.go                 Config: Load (merges the file over the defaults), Validate, Save, Path
   jsonc.go                  comments/trailing commas (strip) and in-place updates (patch) for Save
 internal/ui/
-  model.go                  packet view: list, detail viewport, status bar, keys, stop/save/back; Start()
+  globals.go                fixed values: packet limits and timing, the UI's colours and styles
+  source.go                 Source: the interface the packet view needs from a capture
+  model.go                  packet view: state, Start/New, Update, key handling, taking in packets
+  view.go                   packet view drawing: title, list, detail pane, status and help lines
+  leave.go                  quitting, going back, the save prompt and unsaved-packets question
+  filter.go                 the display filter typed with /
   packetlist.go             the scrolling packet list, with rows coloured by capture.Class
   options.go                the analysis options popup (o) and overlay() for drawing it on top
   prefs.go                  Prefs (settings + file path, shared by pointer); saves popup changes
@@ -45,8 +51,20 @@ start a capture through `ui.Start`, and both choose the default interface with
 `capture.DefaultIndex`. Both load the settings with `loadPrefs` in `main.go`
 and pass the same `*ui.Prefs` to `Start` and `NewSetup`.
 
-`internal/capture` must not import `internal/ui`. The UI only depends on
-`capture.Packet` and `capture.Source`.
+Packages depend one way only: `main` → `ui` → `capture` and `config`;
+`config` imports nothing of ours, and `capture` must not import `ui` or
+`config` (tests aside). The UI gets packets as `capture.Packet` values and
+reaches the capture only through the `ui.Source` interface, which
+`*capture.Source` satisfies; how a capture is opened stays in `main`
+(`liveOpener`, `ui.Opener`). Keep it that way: no package-level state that
+`main` has to set up. Pass values in instead, as `capture.PortNames` is
+passed to `capture.Open`. Define an interface where it is used, and only
+for a real seam (a second implementation or a test fake), not for every
+type. Fixed values (limits, timeouts, paths, the UI's own colours and
+styles) go in that package's `globals.go`, not next to the code that uses
+them; values users may want to change go in the config file instead. Keep
+each file to one topic; a new part of the packet view gets its
+own file, like `filter.go` or `leave.go`.
 
 ## How data flows
 
@@ -87,7 +105,8 @@ and pass the same `*ui.Prefs` to `Start` and `NewSetup`.
   the status-bar counters use. Never derive TCP/UDP from `Proto`.
 - **Port names:** come from `/etc/services` (uppercased; the first entry per
   port/protocol wins). To rename a port, add it to `port_names` in
-  `internal/config/default.jsonc`; main copies it into `capture.Overrides`.
+  `internal/config/default.jsonc`; main builds a `capture.PortNames` from it
+  and passes it to every capture it opens.
   Don't add hard-coded port tables anywhere else.
 - **Settings and defaults:** default values live in
   `internal/config/default.jsonc`, never in Go code, so the file written for
@@ -153,8 +172,11 @@ and pass the same `*ui.Prefs` to `Start` and `NewSetup`.
 
 - Decoder tests build packets with `gopacket.SerializeLayers`. No capture or
   root access needed.
-- Tests that touch port names must call `useServices(t, ...)` so they don't
-  depend on the machine's `/etc/services`.
+- Capture tests name ports with `testNames(services)`, never the machine's
+  `/etc/services`, so results don't depend on the machine.
+- UI tests use `fakeSource` (`source_test.go`) instead of opening a pcap, and
+  `fakeOpener` for the setup screen. A real file is only needed to check a
+  saved capture can be read back.
 - UI tests drive `Model.Update` directly with `tea.KeyMsg`, `tickMsg` and
   `tea.WindowSizeMsg`, and check `View()`. Don't try to drive the real binary
   through a pseudo-terminal: on macOS, `script` doesn't pass piped keystrokes

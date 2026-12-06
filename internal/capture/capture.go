@@ -35,9 +35,10 @@ type Packet struct {
 
 // Source is an open capture on one interface, or a pcap file being read.
 type Source struct {
-	Interface string // interface name, or file path when File is set
-	Filter    string
-	File      bool
+	name   string // interface name, or file path when file is set
+	filter string
+	file   bool
+	names  *PortNames
 
 	handle *pcap.Handle
 	link   layers.LinkType
@@ -45,15 +46,25 @@ type Source struct {
 	err    error
 }
 
+// Name returns the interface name, or the file path for a file capture.
+func (s *Source) Name() string { return s.name }
+
+// Filter returns the BPF capture filter, or "" if there is none.
+func (s *Source) Filter() string { return s.filter }
+
+// IsFile reports whether s reads a pcap file rather than an interface.
+func (s *Source) IsFile() bool { return s.file }
+
 // LinkType returns the link-layer type of the packets this source produces,
 // such as Ethernet, which display filters must be compiled for.
 func (s *Source) LinkType() layers.LinkType { return s.link }
 
 // OpenFile opens the pcap or pcapng file at path for reading. If filter is
 // not empty, it is applied as a BPF filter so only matching packets are read.
-// It returns a Source ready for Run, or an error if the file can't be opened
-// or the filter doesn't compile.
-func OpenFile(path, filter string) (*Source, error) {
+// names names ports in the Proto column; nil names none. It returns a Source
+// ready for Run, or an error if the file can't be opened or the filter
+// doesn't compile.
+func OpenFile(path, filter string, names *PortNames) (*Source, error) {
 	h, err := pcap.OpenOffline(path)
 	if err != nil {
 		return nil, fmt.Errorf("open %s: %w", path, err)
@@ -64,17 +75,17 @@ func OpenFile(path, filter string) (*Source, error) {
 			return nil, fmt.Errorf("invalid filter %q: %w", filter, err)
 		}
 	}
-	return &Source{Interface: path, Filter: filter, File: true, handle: h, link: h.LinkType(), done: make(chan struct{})}, nil
+	return &Source{name: path, filter: filter, file: true, names: names, handle: h, link: h.LinkType(), done: make(chan struct{})}, nil
 }
 
 // Open starts a live, promiscuous capture on the interface named iface.
 // filter is an optional BPF expression ("" captures everything), and snaplen
-// is the most bytes kept per packet. It returns a Source ready for Run, or an
-// error if the interface can't be opened (with a hint when the cause is
-// missing permissions) or the filter doesn't compile.
-func Open(iface, filter string, snaplen int) (*Source, error) {
-	// A short read timeout lets the read loop notice Stop() promptly.
-	h, err := pcap.OpenLive(iface, int32(snaplen), true, 250*time.Millisecond)
+// is the most bytes kept per packet. names names ports in the Proto column;
+// nil names none. It returns a Source ready for Run, or an error if the
+// interface can't be opened (with a hint when the cause is missing
+// permissions) or the filter doesn't compile.
+func Open(iface, filter string, snaplen int, names *PortNames) (*Source, error) {
+	h, err := pcap.OpenLive(iface, int32(snaplen), true, readTimeout)
 	if err != nil {
 		msg := fmt.Sprintf("open %s: %v", iface, err)
 		if strings.Contains(strings.ToLower(err.Error()), "permission") {
@@ -92,7 +103,7 @@ func Open(iface, filter string, snaplen int) (*Source, error) {
 			return nil, fmt.Errorf("invalid filter %q: %w", filter, err)
 		}
 	}
-	return &Source{Interface: iface, Filter: filter, handle: h, link: h.LinkType(), done: make(chan struct{})}, nil
+	return &Source{name: iface, filter: filter, names: names, handle: h, link: h.LinkType(), done: make(chan struct{})}, nil
 }
 
 // Run reads packets and sends each one, summarized, to out. It blocks until
@@ -132,7 +143,7 @@ func (s *Source) Run(out chan<- Packet) {
 			Data:     data,
 			LinkType: link,
 		}
-		summarize(&p, gopacket.NewPacket(data, link, gopacket.Default))
+		summarize(&p, gopacket.NewPacket(data, link, gopacket.Default), s.names)
 
 		select {
 		case out <- p:

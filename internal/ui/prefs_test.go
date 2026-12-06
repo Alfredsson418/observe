@@ -15,12 +15,8 @@ import (
 // set up with prefs instead of the defaults.
 func withPrefs(t *testing.T, prefs *Prefs) Model {
 	t.Helper()
-	src, err := capture.OpenFile(emptyPcap(t), "")
-	if err != nil {
-		t.Fatal(err)
-	}
 	ch := make(chan capture.Packet, 10)
-	m := New(src, ch, prefs)
+	m := New(newFakeSource("test0", ""), ch, prefs)
 	m = send(m, tea.WindowSizeMsg{Width: 120, Height: 30})
 	feed(ch, 1, 2)
 	return send(m, tickMsg{})
@@ -115,8 +111,8 @@ func TestSettingsSaveFailure(t *testing.T) {
 func TestSetupPassesPrefs(t *testing.T) {
 	cfg := config.Default()
 	cfg.Colours = false
-	open := func(string, string) (*capture.Source, error) { return capture.OpenFile(emptyPcap(t), "") }
-	next, _ := press(NewSetup(testDevices, open, &Prefs{Config: cfg}), "enter")
+	var opened []*fakeSource
+	next, _ := press(NewSetup(testDevices, fakeOpener(&opened), &Prefs{Config: cfg}), "enter")
 	m, ok := next.(Model)
 	if !ok {
 		t.Fatalf("enter should start a capture, got %T", next)

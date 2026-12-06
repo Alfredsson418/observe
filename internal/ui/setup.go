@@ -14,7 +14,7 @@ import (
 // Opener opens a capture on the interface named iface with the BPF filter
 // filter ("" for everything), the way capture.Open does. It returns the open
 // source, or an error to show on the setup screen.
-type Opener func(iface, filter string) (*capture.Source, error)
+type Opener func(iface, filter string) (Source, error)
 
 // setupFixedLines is how many lines the setup screen uses besides the
 // interface list: title, blank, blank, filter, blank and help.
@@ -198,8 +198,6 @@ func (s *Setup) scroll() {
 		s.offset = s.cursor - h + 1
 	}
 }
-
-var selectedRow = lipgloss.NewStyle().Foreground(lipgloss.Color("230")).Background(lipgloss.Color("62"))
 
 // View implements tea.Model. It returns the setup screen: a title with the
 // list position, the visible part of the interface list (each with its
