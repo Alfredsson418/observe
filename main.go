@@ -13,6 +13,9 @@ import (
 	"github.com/Alfredsson418/observe/internal/ui"
 )
 
+// main parses the command-line flags, opens a pcap file (-r) or a live
+// capture, and runs the TUI until the user quits. With -l it lists the
+// interfaces instead. Any setup error is printed and exits with status 1.
 func main() {
 	iface := flag.String("i", "", "interface to capture on (default: first non-loopback interface)")
 	filter := flag.String("f", "", `BPF filter, e.g. "tcp port 443" (may also be given as trailing arguments)`)
@@ -59,6 +62,9 @@ func main() {
 	}
 }
 
+// listDevices prints one line per capture interface to stdout: its name,
+// its description if it has one, and its addresses. It returns an error if
+// the interfaces can't be listed.
 func listDevices() error {
 	devs, err := capture.Devices()
 	if err != nil {
@@ -77,6 +83,8 @@ func listDevices() error {
 	return nil
 }
 
+// fail prints err to stderr, prefixed with "observe:", and exits with status
+// 1. It never returns.
 func fail(err error) {
 	fmt.Fprintln(os.Stderr, "observe:", err)
 	os.Exit(1)

@@ -20,8 +20,11 @@ const (
 	maxPerTick   = 5000
 )
 
+// tickMsg tells Update to pull newly captured packets off the channel.
 type tickMsg struct{}
 
+// Model is the whole UI state: the packet list, the detail pane, the view
+// toggles and the counters. It implements tea.Model.
 type Model struct {
 	src *capture.Source
 	in  <-chan capture.Packet
@@ -49,7 +52,9 @@ type Model struct {
 	width, height int
 }
 
-// New builds the UI for an open capture source. Call src.Run(in) separately.
+// New returns the UI for capture source src, which shows the packets that
+// arrive on in. It does not start the capture: call go src.Run(in) yourself.
+// The UI calls src.Stop when the user quits.
 func New(src *capture.Source, in <-chan capture.Packet) Model {
 	m := Model{
 		src:    src,
@@ -63,12 +68,19 @@ func New(src *capture.Source, in <-chan capture.Packet) Model {
 	return m
 }
 
+// tick returns a command that sends a tickMsg after tickInterval.
 func tick() tea.Cmd {
 	return tea.Tick(tickInterval, func(time.Time) tea.Msg { return tickMsg{} })
 }
 
+// Init implements tea.Model. It returns the first tick command, which starts
+// the regular polling for new packets.
 func (m Model) Init() tea.Cmd { return tick() }
 
+// columns returns the packet table's columns sized for a terminal that is
+// width cells wide. No., Time, Proto and Len have fixed widths; Source and
+// Destination share a quarter each of what's left, between 12 and 40; Info
+// takes the rest, but never less than 10.
 func columns(width int) []table.Column {
 	const (
 		no, ts, proto, length = 7, 11, 10, 6
@@ -89,6 +101,9 @@ func columns(width int) []table.Column {
 	}
 }
 
+// Update implements tea.Model. It handles msg, which is a window resize, a
+// tick or a key press; other messages are ignored. It returns the updated
+// model and the next command to run, if any.
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
@@ -107,6 +122,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+// handleKey applies key press msg. Global keys (quit, pause, toggles, clear)
+// are handled here; other keys go to the detail pane when it has focus, and
+// otherwise to the table, where moving up turns following off and reaching
+// the last row turns it back on. It returns the updated model and the command
+// to run: tea.Quit for q, or whatever the table or viewport asked for.
 func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "q", "ctrl+c":
@@ -182,6 +202,8 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, cmd
 }
 
+// tableStyles returns the packet table's styles. The selected row is bright
+// when the table has focus and greyed out while the detail pane has it.
 func (m *Model) tableStyles() table.Styles {
 	s := table.DefaultStyles()
 	s.Header = s.Header.BorderStyle(lipgloss.NormalBorder()).BorderBottom(true).
@@ -194,7 +216,10 @@ func (m *Model) tableStyles() table.Styles {
 	return s
 }
 
-// drain pulls whatever the capture goroutine has produced since the last tick.
+// drain takes up to maxPerTick packets from the capture channel without
+// blocking. They go to the list, or to the pending buffer while paused (which
+// keeps only the newest maxPackets). If the channel has closed, it marks the
+// capture as stopped. It takes no arguments and returns nothing.
 func (m *Model) drain() {
 	var batch []capture.Packet
 loop:
@@ -223,6 +248,10 @@ loop:
 	m.appendPackets(batch)
 }
 
+// appendPackets adds the packets in batch to the list and the counters, then
+// drops the oldest packets beyond maxPackets. The cursor jumps to the newest
+// packet when following, and otherwise stays on the same packet. An empty
+// batch does nothing. It returns nothing.
 func (m *Model) appendPackets(batch []capture.Packet) {
 	if len(batch) == 0 {
 		return
@@ -259,7 +288,8 @@ func (m *Model) appendPackets(batch []capture.Packet) {
 	m.refreshDetail(false)
 }
 
-// category buckets packets for the status-bar counters.
+// category returns the status-bar counter packet p belongs to: "TCP" or "UDP"
+// from its transport, otherwise "ICMP", "ARP" or "Other".
 func category(p capture.Packet) string {
 	if p.Transport != "" {
 		return p.Transport
@@ -273,6 +303,8 @@ func category(p capture.Packet) string {
 	return "Other"
 }
 
+// selected returns the packet under the table cursor and true, or a zero
+// Packet and false if the list is empty.
 func (m *Model) selected() (capture.Packet, bool) {
 	i := m.table.Cursor()
 	if i < 0 || i >= len(m.packets) {
@@ -281,6 +313,11 @@ func (m *Model) selected() (capture.Packet, bool) {
 	return m.packets[i], true
 }
 
+// refreshDetail shows the selected packet in the detail pane, as layers or
+// hex depending on showHex, and scrolls to the top. It does nothing while
+// the pane is hidden. It skips the work when the selected packet is already
+// shown, unless force is true, as it must be after the view mode changes.
+// It returns nothing.
 func (m *Model) refreshDetail(force bool) {
 	if !m.showDetail {
 		return
@@ -303,6 +340,9 @@ func (m *Model) refreshDetail(force bool) {
 	m.detail.GotoTop()
 }
 
+// layout sizes the table and detail pane to the terminal. Three lines are
+// kept for the title, status and help lines; when the detail pane is open it
+// takes two fifths of the rest, including its border. It returns nothing.
 func (m *Model) layout() {
 	// title (1) + status (1) + help (1)
 	avail := max(m.height-3, 4)
@@ -325,6 +365,9 @@ var (
 	boxFocus   = boxStyle.BorderForeground(lipgloss.Color("62"))
 )
 
+// View implements tea.Model. It returns the whole screen: title line, packet
+// table, detail pane when open, status line and help line. Before the first
+// window size arrives it returns a placeholder.
 func (m Model) View() string {
 	if m.width == 0 {
 		return "starting…"
@@ -357,6 +400,9 @@ func (m Model) View() string {
 	return b.String()
 }
 
+// statusLine returns the styled status line: the capture state (live,
+// paused, stopped with the error if any, or end of file), whether the list
+// is following, and the packet, byte and per-protocol counts.
 func (m Model) statusLine() string {
 	var state string
 	switch {
@@ -380,6 +426,8 @@ func (m Model) statusLine() string {
 	return state + "  " + stats
 }
 
+// helpLine returns the key help for whichever part of the screen has focus,
+// unstyled.
 func (m Model) helpLine() string {
 	if m.focusDetail {
 		return "↑/↓ scroll · tab back to list · x hex/layers · esc close · q quit"
@@ -387,6 +435,8 @@ func (m Model) helpLine() string {
 	return "↑/↓ select · enter details · space pause · f follow · c clear · x hex · tab focus details · q quit"
 }
 
+// humanBytes formats a count of n bytes in binary units, such as "512 B" or
+// "4.0 KiB", with one decimal from 1 KiB up.
 func humanBytes(n int) string {
 	const unit = 1024
 	if n < unit {
@@ -400,4 +450,5 @@ func humanBytes(n int) string {
 	return fmt.Sprintf("%.1f %ciB", float64(n)/float64(div), "KMGTPE"[exp])
 }
 
+// clamp returns v limited to the range lo to hi, inclusive.
 func clamp(v, lo, hi int) int { return max(lo, min(v, hi)) }

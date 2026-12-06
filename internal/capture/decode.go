@@ -10,7 +10,10 @@ import (
 	"github.com/google/gopacket/layers"
 )
 
-// summarize fills the list columns of p from the decoded packet.
+// summarize fills in p's list columns (Src, Dst, Proto, Transport and Info)
+// from pkt, the decoded form of p.Data. Each layer it recognizes overrides
+// the less specific one before it, so a DNS packet ends up as "DNS" rather
+// than "UDP" or "IPv4". It changes p in place and returns nothing.
 func summarize(p *Packet, pkt gopacket.Packet) {
 	var srcIP, dstIP net.IP
 
@@ -88,6 +91,8 @@ func summarize(p *Packet, pkt gopacket.Packet) {
 	}
 }
 
+// tcpFlags returns the flags set on segment t as a comma-separated list such
+// as "SYN,ACK", or "" if none are set.
 func tcpFlags(t *layers.TCP) string {
 	var f []string
 	for _, x := range []struct {
@@ -101,6 +106,10 @@ func tcpFlags(t *layers.TCP) string {
 	return strings.Join(f, ",")
 }
 
+// dnsInfo returns a one-line summary of DNS message d for the Info column:
+// query or response, transaction ID, the questions, address and CNAME
+// answers, and the response code when it isn't NoError. For example
+// "Response 0x1a2b A example.com A 93.184.216.34".
 func dnsInfo(d *layers.DNS) string {
 	var b strings.Builder
 	if d.QR {
@@ -126,7 +135,10 @@ func dnsInfo(d *layers.DNS) string {
 	return b.String()
 }
 
-// Details decodes the packet again and describes each protocol layer.
+// Details decodes p.Data again and returns a multi-line description for the
+// detail pane: a frame header line, then each protocol layer with its main
+// fields, then any decode error. It never fails; bytes it can't decode are
+// reported in the text.
 func (p Packet) Details() string {
 	pkt := gopacket.NewPacket(p.Data, p.LinkType, gopacket.Default)
 	var b strings.Builder
@@ -145,9 +157,14 @@ func (p Packet) Details() string {
 	return b.String()
 }
 
-// Hex returns a classic offset / hex / ASCII dump of the captured bytes.
+// Hex returns p.Data as a classic hex dump: one line per 16 bytes with the
+// offset, the bytes in hex, and their printable ASCII. It returns "" if no
+// bytes were captured.
 func (p Packet) Hex() string { return hex.Dump(p.Data) }
 
+// layerFields returns the lines Details shows under layer l, one field or
+// group of related fields per line, without indentation. For a layer type it
+// has no case for, it returns a single line giving the layer's size.
 func layerFields(l gopacket.Layer) []string {
 	f := func(format string, a ...any) string { return fmt.Sprintf(format, a...) }
 	switch v := l.(type) {

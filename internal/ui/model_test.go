@@ -11,6 +11,8 @@ import (
 	"github.com/Alfredsson418/observe/internal/capture"
 )
 
+// key returns the key press message for s: "enter", "up", "tab" or " " for
+// those special keys, and a plain character key for anything else.
 func key(s string) tea.KeyMsg {
 	switch s {
 	case "enter":
@@ -25,6 +27,8 @@ func key(s string) tea.KeyMsg {
 	return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(s)}
 }
 
+// send passes each message in msgs to m.Update in order, ignoring the
+// returned commands, and returns the resulting model.
 func send(m Model, msgs ...tea.Msg) Model {
 	for _, msg := range msgs {
 		next, _ := m.Update(msg)
@@ -33,6 +37,8 @@ func send(m Model, msgs ...tea.Msg) Model {
 	return m
 }
 
+// feed sends n fake TCP packets on ch, numbered from from upwards, with Info
+// set to "pkt-<number>". It returns nothing; ch must have room for them.
 func feed(ch chan capture.Packet, from, n int) {
 	for i := from; i < from+n; i++ {
 		ch <- capture.Packet{No: i, Time: time.Unix(0, 0), Length: 60, Src: "a", Dst: "b",
@@ -40,6 +46,9 @@ func feed(ch chan capture.Packet, from, n int) {
 	}
 }
 
+// TestModelFlow walks the model through a session: following new packets,
+// selecting one, the detail and hex views, pause and resume, clearing, and
+// the capture stopping.
 func TestModelFlow(t *testing.T) {
 	ch := make(chan capture.Packet, 100)
 	m := New(&capture.Source{Interface: "test0"}, ch)

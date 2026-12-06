@@ -41,7 +41,10 @@ type Source struct {
 	err    error
 }
 
-// OpenFile reads packets from a pcap/pcapng file instead of a live interface.
+// OpenFile opens the pcap or pcapng file at path for reading. If filter is
+// not empty, it is applied as a BPF filter so only matching packets are read.
+// It returns a Source ready for Run, or an error if the file can't be opened
+// or the filter doesn't compile.
 func OpenFile(path, filter string) (*Source, error) {
 	h, err := pcap.OpenOffline(path)
 	if err != nil {
@@ -56,7 +59,11 @@ func OpenFile(path, filter string) (*Source, error) {
 	return &Source{Interface: path, Filter: filter, File: true, handle: h, done: make(chan struct{})}, nil
 }
 
-// Open starts a live capture on iface, optionally restricted by a BPF filter.
+// Open starts a live, promiscuous capture on the interface named iface.
+// filter is an optional BPF expression ("" captures everything), and snaplen
+// is the most bytes kept per packet. It returns a Source ready for Run, or an
+// error if the interface can't be opened (with a hint when the cause is
+// missing permissions) or the filter doesn't compile.
 func Open(iface, filter string, snaplen int) (*Source, error) {
 	// A short read timeout lets the read loop notice Stop() promptly.
 	h, err := pcap.OpenLive(iface, int32(snaplen), true, 250*time.Millisecond)
@@ -80,8 +87,10 @@ func Open(iface, filter string, snaplen int) (*Source, error) {
 	return &Source{Interface: iface, Filter: filter, handle: h, done: make(chan struct{})}, nil
 }
 
-// Run reads packets until Stop is called or the capture fails, sending each
-// summary to out. It closes out and the pcap handle when it returns.
+// Run reads packets and sends each one, summarized, to out. It blocks until
+// Stop is called, the file ends, or reading fails, so call it in its own
+// goroutine. When it returns it closes out and the pcap handle; if reading
+// failed, Err reports why. It returns nothing.
 func (s *Source) Run(out chan<- Packet) {
 	defer close(out)
 	defer s.handle.Close()
@@ -125,7 +134,8 @@ func (s *Source) Run(out chan<- Packet) {
 	}
 }
 
-// Stop ends the capture. Safe to call more than once.
+// Stop tells Run to finish; Run notices within the 250 ms read timeout. It
+// takes no arguments, returns nothing, and is safe to call more than once.
 func (s *Source) Stop() {
 	select {
 	case <-s.done:
@@ -134,8 +144,9 @@ func (s *Source) Stop() {
 	}
 }
 
-// Err reports why Run stopped, if it stopped because of an error.
-// Only valid after the channel passed to Run has been closed.
+// Err returns the read error that made Run stop, or nil if Run stopped
+// normally (Stop was called or the file ended). The result is only reliable
+// after the channel passed to Run has been closed.
 func (s *Source) Err() error { return s.err }
 
 // Device is a capturable interface.
@@ -146,7 +157,9 @@ type Device struct {
 	Loopback    bool
 }
 
-// Devices lists the interfaces libpcap can capture on.
+// Devices returns every interface libpcap can capture on, with its addresses
+// and whether it is a loopback interface. It returns an error if libpcap
+// can't list the interfaces.
 func Devices() ([]Device, error) {
 	ifs, err := pcap.FindAllDevs()
 	if err != nil {
@@ -169,9 +182,10 @@ func Devices() ([]Device, error) {
 	return devs, nil
 }
 
-// DefaultDevice picks the interface most likely to carry real traffic: the
-// first non-loopback one with a routable IPv4 address, then any with a
-// routable address, then the first device listed.
+// DefaultDevice returns the name of the interface most likely to carry real
+// traffic: the first non-loopback one with a routable IPv4 address, then any
+// with a routable address, then the first device listed. It returns an error
+// if libpcap can't list interfaces or there are none.
 func DefaultDevice() (string, error) {
 	ifs, err := pcap.FindAllDevs()
 	if err != nil {
@@ -201,6 +215,8 @@ func DefaultDevice() (string, error) {
 	return ifs[0].Name, nil
 }
 
+// hostPort formats ip and port as an address, "1.2.3.4:80" for IPv4 or
+// "[::1]:80" for IPv6. If ip is nil, the host part is "<nil>".
 func hostPort(ip net.IP, port uint16) string {
 	return net.JoinHostPort(ip.String(), fmt.Sprint(port))
 }

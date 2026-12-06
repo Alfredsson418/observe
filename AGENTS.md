@@ -45,6 +45,22 @@ internal/ui/
 
 ## Conventions
 
+- **Doc comments:** every function and method, exported or not, gets a doc
+  comment that says what it does, what each parameter means, and what it
+  returns, including when it returns an error or a zero value. Follow Go style:
+  start with the function's name and write prose. Go has no `@param`/`@return`
+  tags, so name the parameters in the sentences:
+
+  ```go
+  // portName names a connection from its two ports a and b, for transport
+  // proto ("tcp" or "udp"). It tries the lower port first, since that is
+  // usually the server, then the higher one. It returns "" if neither port
+  // has a name.
+  func portName(a, b uint16, proto string) string
+  ```
+
+  For a trivial function, one sentence that covers the input and output is
+  enough. Don't repeat the types; say what the values mean.
 - **Protocol naming:** `Packet.Proto` is the most specific name for display
   (`DNS`, `SSH`, `TLS`). `Packet.Transport` is `TCP`, `UDP` or empty, and is what
   the status-bar counters use. Never derive TCP/UDP from `Proto`.

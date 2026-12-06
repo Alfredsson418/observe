@@ -18,7 +18,9 @@ garbage      notaport/tcp
 short
 `
 
-// useServices replaces the services database for the duration of a test.
+// useServices replaces the services database with one parsed from text, in
+// services(5) format, until test t ends. The machine's own /etc/services is
+// never loaded over it.
 func useServices(t *testing.T, text string) {
 	t.Helper()
 	servicesOnce.Do(func() {}) // make sure the real file is never loaded over ours
@@ -27,6 +29,8 @@ func useServices(t *testing.T, text string) {
 	t.Cleanup(func() { services = old })
 }
 
+// TestServiceName checks lookups per transport, first-entry-wins, and that
+// Overrides beat the database for both TCP and UDP.
 func TestServiceName(t *testing.T) {
 	useServices(t, sampleServices)
 
@@ -53,6 +57,8 @@ func TestServiceName(t *testing.T) {
 	}
 }
 
+// TestPortNamePrefersLowerPort checks that portName tries the lower port
+// first and falls back to the higher one.
 func TestPortNamePrefersLowerPort(t *testing.T) {
 	useServices(t, sampleServices+"pretend   51000/tcp\n")
 
@@ -64,6 +70,8 @@ func TestPortNamePrefersLowerPort(t *testing.T) {
 	}
 }
 
+// TestMissingServicesFile checks that a missing services file leaves an
+// empty database and that Overrides still apply.
 func TestMissingServicesFile(t *testing.T) {
 	old, oldPath := services, ServicesPath
 	t.Cleanup(func() { services, ServicesPath = old, oldPath })

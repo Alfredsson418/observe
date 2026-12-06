@@ -35,6 +35,9 @@ var (
 	services     map[portKey]string
 )
 
+// loadServices reads ServicesPath into the package-level services map. If the
+// file can't be opened it leaves the map empty, so only Overrides name ports.
+// It takes no arguments and returns nothing; call it through servicesOnce.
 func loadServices() {
 	services = map[portKey]string{}
 	f, err := os.Open(ServicesPath)
@@ -45,11 +48,13 @@ func loadServices() {
 	services = parseServices(f)
 }
 
-// parseServices reads the services(5) format:
+// parseServices reads a services database in services(5) format from r:
 //
 //	name  port/protocol  [aliases...]  [# comment]
 //
-// The first entry for a port/protocol pair wins.
+// It returns a map from port and lowercase protocol to the uppercased service
+// name. Malformed lines are skipped, and the first entry for a port/protocol
+// pair wins. Read errors end parsing early; whatever was read is returned.
 func parseServices(r io.Reader) map[portKey]string {
 	m := map[portKey]string{}
 	sc := bufio.NewScanner(r)
@@ -75,7 +80,10 @@ func parseServices(r io.Reader) map[portKey]string {
 	return m
 }
 
-// serviceName names a single port for the given transport ("tcp" or "udp").
+// serviceName returns the name of port for transport proto ("tcp" or "udp").
+// An entry in Overrides wins for either transport; otherwise the services
+// database is consulted, loading it on first use. It returns "" if the port
+// has no name.
 func serviceName(port uint16, proto string) string {
 	if n, ok := Overrides[port]; ok {
 		return n
@@ -84,8 +92,10 @@ func serviceName(port uint16, proto string) string {
 	return services[portKey{port, proto}]
 }
 
-// portName names a connection by its ports. The lower port is usually the
-// server side, so it is tried first.
+// portName names a connection from its two ports a and b, in either order,
+// for transport proto ("tcp" or "udp"). It tries the lower port first, since
+// that is usually the server, then the higher one. It returns "" if neither
+// port has a name.
 func portName(a, b uint16, proto string) string {
 	if a > b {
 		a, b = b, a

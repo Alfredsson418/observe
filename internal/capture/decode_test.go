@@ -16,6 +16,8 @@ var (
 	ipB  = net.IPv4(93, 184, 216, 34).To4()
 )
 
+// build serializes the layers ls, outermost first, into packet bytes, with
+// lengths and checksums filled in. It fails test t if serialization fails.
 func build(t *testing.T, ls ...gopacket.SerializableLayer) []byte {
 	t.Helper()
 	buf := gopacket.NewSerializeBuffer()
@@ -26,12 +28,16 @@ func build(t *testing.T, ls ...gopacket.SerializableLayer) []byte {
 	return buf.Bytes()
 }
 
+// decode returns the Packet that Run would produce for the Ethernet frame
+// data, with its list columns filled in by summarize.
 func decode(data []byte) Packet {
 	p := Packet{Data: data, Length: len(data), LinkType: layers.LinkTypeEthernet}
 	summarize(&p, gopacket.NewPacket(data, p.LinkType, gopacket.Default))
 	return p
 }
 
+// TestSummarizeTCP checks a TCP SYN to port 443: the TLS override name,
+// host:port addresses, the flags in Info, and the TCP layer in Details.
 func TestSummarizeTCP(t *testing.T) {
 	ip := &layers.IPv4{Version: 4, TTL: 64, Protocol: layers.IPProtocolTCP, SrcIP: ipA, DstIP: ipB}
 	tcp := &layers.TCP{SrcPort: 51000, DstPort: 443, SYN: true, Seq: 1, Window: 65535}
@@ -52,6 +58,8 @@ func TestSummarizeTCP(t *testing.T) {
 	}
 }
 
+// TestSummarizeDNS checks that a DNS query is labelled DNS and summarized
+// with its ID, type and name.
 func TestSummarizeDNS(t *testing.T) {
 	ip := &layers.IPv4{Version: 4, TTL: 64, Protocol: layers.IPProtocolUDP, SrcIP: ipA, DstIP: ipB}
 	udp := &layers.UDP{SrcPort: 53000, DstPort: 53}
@@ -69,6 +77,7 @@ func TestSummarizeDNS(t *testing.T) {
 	}
 }
 
+// TestSummarizeARP checks that an ARP request reads "Who has X? Tell Y".
 func TestSummarizeARP(t *testing.T) {
 	data := build(t,
 		&layers.Ethernet{SrcMAC: macA, DstMAC: layers.EthernetBroadcast, EthernetType: layers.EthernetTypeARP},
@@ -85,6 +94,8 @@ func TestSummarizeARP(t *testing.T) {
 	}
 }
 
+// TestSummarizeICMP checks that an ICMP echo request shows the IP addresses
+// without ports and names the message type.
 func TestSummarizeICMP(t *testing.T) {
 	data := build(t,
 		&layers.Ethernet{SrcMAC: macA, DstMAC: macB, EthernetType: layers.EthernetTypeIPv4},
