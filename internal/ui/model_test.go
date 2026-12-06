@@ -2,6 +2,8 @@ package ui
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -10,6 +12,188 @@ import (
 
 	"github.com/Alfredsson418/observe/internal/capture"
 )
+
+// stoppable returns a packet view fed by the returned channel, holding n
+// packets, sized 120x30, with a real (empty) source behind it so Stop works.
+// If back is not nil, b returns to the screen it builds.
+func stoppable(t *testing.T, n int, back func() tea.Model) (Model, chan capture.Packet) {
+	t.Helper()
+	src, err := capture.OpenFile(emptyPcap(t), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ch := make(chan capture.Packet, 100)
+	m := New(src, ch)
+	m.back = back
+	m = send(m, tea.WindowSizeMsg{Width: 120, Height: 30})
+	feed(ch, 1, n)
+	return send(m, tickMsg{}), ch
+}
+
+// isQuit reports whether cmd, when run, asks the program to exit. Only call
+// it with commands that return at once (not blink or tick commands).
+func isQuit(cmd tea.Cmd) bool {
+	if cmd == nil {
+		return false
+	}
+	_, ok := cmd().(tea.QuitMsg)
+	return ok
+}
+
+// saveAs drives the open save prompt of m: it replaces the file name with
+// path, presses enter, runs the save, and returns the model and command
+// after the save's result has been handled.
+func saveAs(t *testing.T, m tea.Model, path string) (tea.Model, tea.Cmd) {
+	t.Helper()
+	pv := m.(Model)
+	if pv.mode != modeSave {
+		t.Fatalf("save prompt not open (mode %d)", pv.mode)
+	}
+	pv.input.SetValue(path)
+	m, cmd := pv.Update(key("enter"))
+	if cmd == nil {
+		t.Fatal("enter in the save prompt returned no command")
+	}
+	return m.Update(cmd())
+}
+
+// TestStopKeepsPackets checks that s stops the capture, keeps the list, and
+// still shows packets that were already queued.
+func TestStopKeepsPackets(t *testing.T) {
+	m, ch := stoppable(t, 5, nil)
+	m = send(m, key("s"))
+	if !strings.Contains(m.View(), "capture stopped") {
+		t.Fatalf("no stop notice:\n%s", m.View())
+	}
+	feed(ch, 6, 2)
+	close(ch)
+	m = send(m, tickMsg{})
+	if m.total != 7 || !m.stopped || !strings.Contains(m.View(), "STOPPED") {
+		t.Fatalf("total=%d stopped=%v", m.total, m.stopped)
+	}
+}
+
+// TestSaveFile checks that w saves every packet to a readable file, after
+// which quitting no longer asks.
+func TestSaveFile(t *testing.T) {
+	m, _ := stoppable(t, 3, nil)
+	next, _ := m.Update(key("w"))
+	if v := next.View(); !strings.Contains(v, "Save as") || !strings.Contains(v, "observe-") {
+		t.Fatalf("save prompt missing default name:\n%s", v)
+	}
+	path := filepath.Join(t.TempDir(), "out.pcap")
+	next, cmd := saveAs(t, next, path)
+	if isQuit(cmd) || !strings.Contains(next.View(), "saved 3 packets") {
+		t.Fatalf("unexpected result:\n%s", next.View())
+	}
+	src, err := capture.OpenFile(path, "")
+	if err != nil {
+		t.Fatalf("saved file can't be read: %v", err)
+	}
+	src.Stop()
+
+	if _, cmd = next.Update(key("q")); !isQuit(cmd) {
+		t.Fatal("q after saving everything should quit without asking")
+	}
+}
+
+// TestQuitAsksAboutUnsaved checks the quit question: esc cancels, d quits
+// without saving, and s saves then quits.
+func TestQuitAsksAboutUnsaved(t *testing.T) {
+	m, _ := stoppable(t, 3, nil)
+
+	next, cmd := m.Update(key("q"))
+	if isQuit(cmd) || !strings.Contains(next.View(), "3 unsaved packets. Save before quitting?") {
+		t.Fatalf("q should ask first:\n%s", next.View())
+	}
+	next, _ = next.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	if next.(Model).mode != modeNormal {
+		t.Fatal("esc should cancel the question")
+	}
+
+	if _, cmd = press(next, "q", "d"); !isQuit(cmd) {
+		t.Fatal("d should quit without saving")
+	}
+
+	next, _ = press(next, "q", "s")
+	path := filepath.Join(t.TempDir(), "quit.pcap")
+	if _, cmd = saveAs(t, next, path); !isQuit(cmd) {
+		t.Fatal("s should save and then quit")
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("file not written: %v", err)
+	}
+}
+
+// TestSaveFailureKeepsRunning checks that a failed save shows the error and
+// does not quit, even when the save was part of quitting.
+func TestSaveFailureKeepsRunning(t *testing.T) {
+	m, _ := stoppable(t, 2, nil)
+	path := filepath.Join(t.TempDir(), "taken.pcap")
+	if err := os.WriteFile(path, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	next, _ := press(m, "q", "s")
+	next, cmd := saveAs(t, next, path)
+	if isQuit(cmd) || !strings.Contains(next.View(), "already exists") {
+		t.Fatalf("failed save should stay and explain:\n%s", next.View())
+	}
+	if next.(Model).unsaved() != 2 {
+		t.Fatal("packets should still count as unsaved")
+	}
+}
+
+// TestBackToSetup checks that b asks about unsaved packets, then returns the
+// setup screen sized to the terminal, and that b does nothing without one.
+func TestBackToSetup(t *testing.T) {
+	back := func() tea.Model { return NewSetup(testDevices, nil) }
+
+	m, _ := stoppable(t, 0, back)
+	next, _ := m.Update(key("b"))
+	s, ok := next.(Setup)
+	if !ok || s.width != 120 {
+		t.Fatalf("b should go straight back to a sized setup screen, got %T", next)
+	}
+
+	m, _ = stoppable(t, 2, back)
+	next, _ = m.Update(key("b"))
+	if !strings.Contains(next.View(), "Save before going back?") {
+		t.Fatalf("b should ask first:\n%s", next.View())
+	}
+	if next, _ = press(next, "d"); fmt.Sprintf("%T", next) != "ui.Setup" {
+		t.Fatalf("d should go back, got %T", next)
+	}
+
+	m, _ = stoppable(t, 0, nil)
+	if next, cmd := m.Update(key("b")); cmd != nil || next.(Model).mode != modeNormal {
+		t.Fatal("b without a setup screen should do nothing")
+	}
+}
+
+// TestSetupBackKeepsChoices checks that going back from a capture started on
+// the setup screen shows that screen again with the same choices.
+func TestSetupBackKeepsChoices(t *testing.T) {
+	path := emptyPcap(t)
+	open := func(_, filter string) (*capture.Source, error) { return capture.OpenFile(path, filter) }
+
+	var m tea.Model = NewSetup(testDevices, open)
+	m, _ = m.Update(tea.WindowSizeMsg{Width: 100, Height: 24})
+	m, _ = press(m, "j", "/")
+	m, _ = press(m, typeText("udp")...)
+	m, _ = press(m, "enter")
+	if _, ok := m.(Model); !ok {
+		t.Fatalf("capture didn't start: %T", m)
+	}
+
+	m, _ = press(m, "b")
+	s, ok := m.(Setup)
+	if !ok {
+		t.Fatalf("b should return to setup, got %T", m)
+	}
+	if s.cursor != 2 || s.filter.Value() != "udp" || s.editing {
+		t.Fatalf("choices not kept: cursor=%d filter=%q editing=%v", s.cursor, s.filter.Value(), s.editing)
+	}
+}
 
 // key returns the key press message for s: "enter", "up", "tab" or " " for
 // those special keys, and a plain character key for anything else.

@@ -20,14 +20,21 @@ change done.
 ## Layout
 
 ```
-main.go                     flags, picks a source, starts the TUI
+main.go                     no args → setup screen; otherwise flags pick the source
 internal/capture/
-  capture.go                Source: open live/file capture, read loop, device listing
+  capture.go                Source: open live/file capture, read loop, device listing, DefaultIndex
   decode.go                 summarize() fills list columns; Details()/Hex() for the detail pane
   services.go               port → name via /etc/services, with Overrides taking priority
+  save.go                   WritePcap: save packets to a new pcap file (never overwrites)
 internal/ui/
-  model.go                  Bubble Tea model: table, detail viewport, status bar, keys
+  model.go                  packet view: table, detail viewport, status bar, keys, stop/save/back; Start()
+  setup.go                  setup screen: pick interface + filter, then hands over to the packet view
 ```
+
+There are two entry points and both must keep working: running with no
+arguments shows `ui.Setup`, and any argument skips it and uses the flags. Both
+start a capture through `ui.Start`, and both choose the default interface with
+`capture.DefaultIndex`.
 
 `internal/capture` must not import `internal/ui`. The UI only depends on
 `capture.Packet` and `capture.Source`.
@@ -69,10 +76,16 @@ internal/ui/
   Don't add hard-coded port tables anywhere else.
 - **New protocols:** add a case to `summarize` (list columns) and to
   `layerFields` (detail pane) in `decode.go`, plus a test in `decode_test.go`.
-- **New keys:** handle them in `handleKey`, add them to `helpLine()`, the README
-  key table and `model_test.go`.
+- **New keys:** handle them in that screen's `handleKey`, add them to its
+  `helpLine()`, the README key table, and `model_test.go` or `setup_test.go`.
 - **Errors for users:** say what failed and how to fix it, like the permission
-  hint in `capture.Open`.
+  hint in `capture.Open`. Put the reason before long values such as paths:
+  one-line notices are cut off at the screen edge.
+- **Never lose captured packets silently.** Anything that discards them (`q`,
+  `b`) goes through `leave`, which asks when `unsaved()` is non-zero. Only
+  `ctrl+c` and an explicit clear (`c`) skip the question. Slow work such as
+  saving runs as a `tea.Cmd` and reports back with a message, never inside
+  `Update`.
 - Keep dependencies to gopacket and the Charm libraries (bubbletea, bubbles,
   lipgloss) unless there is a clear reason to add one.
 

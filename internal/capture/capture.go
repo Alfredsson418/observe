@@ -183,36 +183,43 @@ func Devices() ([]Device, error) {
 }
 
 // DefaultDevice returns the name of the interface most likely to carry real
-// traffic: the first non-loopback one with a routable IPv4 address, then any
-// with a routable address, then the first device listed. It returns an error
-// if libpcap can't list interfaces or there are none.
+// traffic, as chosen by DefaultIndex. It returns an error if libpcap can't
+// list interfaces or there are none.
 func DefaultDevice() (string, error) {
-	ifs, err := pcap.FindAllDevs()
+	devs, err := Devices()
 	if err != nil {
 		return "", err
 	}
-	if len(ifs) == 0 {
+	if len(devs) == 0 {
 		return "", errors.New("no capture devices found")
 	}
-	fallback := ""
-	for _, i := range ifs {
-		for _, a := range i.Addresses {
-			ip := a.IP
-			if ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsUnspecified() {
+	return devs[DefaultIndex(devs)].Name, nil
+}
+
+// DefaultIndex returns the index in devs of the device most likely to carry
+// real traffic: the first one with a routable IPv4 address (not loopback,
+// link-local or unspecified), then the first with any routable address, then
+// 0. It returns -1 if devs is empty.
+func DefaultIndex(devs []Device) int {
+	if len(devs) == 0 {
+		return -1
+	}
+	fallback := -1
+	for i, d := range devs {
+		for _, s := range d.Addresses {
+			ip := net.ParseIP(s)
+			if ip == nil || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsUnspecified() {
 				continue
 			}
 			if ip.To4() != nil {
-				return i.Name, nil
+				return i
 			}
-			if fallback == "" {
-				fallback = i.Name
+			if fallback < 0 {
+				fallback = i
 			}
 		}
 	}
-	if fallback != "" {
-		return fallback, nil
-	}
-	return ifs[0].Name, nil
+	return max(fallback, 0)
 }
 
 // hostPort formats ip and port as an address, "1.2.3.4:80" for IPv4 or

@@ -3,10 +3,12 @@ package ui
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/charmbracelet/bubbles/table"
+	"github.com/charmbracelet/bubbles/textinput"
 	"github.com/charmbracelet/bubbles/viewport"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -22,6 +24,34 @@ const (
 
 // tickMsg tells Update to pull newly captured packets off the channel.
 type tickMsg struct{}
+
+// savedMsg reports the result of saving n packets to path; err is nil on
+// success. received is the Model's received count when the save started.
+type savedMsg struct {
+	path     string
+	n        int
+	received int
+	err      error
+}
+
+// mode says what the bottom line of the packet view is doing, and so where
+// key presses go.
+type mode int
+
+const (
+	modeNormal  mode = iota // keys control the list; bottom line shows help
+	modeSave                // typing a file name to save to
+	modeConfirm             // asking what to do with unsaved packets
+)
+
+// leaveAction is what to do once the user has dealt with unsaved packets.
+type leaveAction int
+
+const (
+	stay   leaveAction = iota // nothing: keep showing the packet view
+	quit                      // exit observe
+	goBack                    // return to the setup screen
+)
 
 // Model is the whole UI state: the packet list, the detail pane, the view
 // toggles and the counters. It implements tea.Model.
@@ -43,20 +73,51 @@ type Model struct {
 	detailFor   int // packet No. currently shown in the detail pane
 	paused      bool
 	follow      bool
-	stopped     bool
+	stopped     bool // the capture goroutine has finished
+	userStopped bool // the user pressed s
 
 	total  int
 	bytes  int
 	counts map[string]int
 
+	back          func() tea.Model // builds the setup screen; nil if unavailable
+	mode          mode
+	after         leaveAction // what to do after the save prompt or confirm
+	input         textinput.Model
+	notice        string // one-off message shown instead of the help line
+	noticeErr     bool
+	received      int // packets received so far, including paused ones
+	savedReceived int // received when the last save started, or after a clear
+
 	width, height int
 }
 
+// packetBuffer is how many packets the capture goroutine can queue between
+// UI ticks before it waits.
+const packetBuffer = 4096
+
+// Start runs the capture src in a new goroutine and returns the UI showing
+// its packets. back builds the screen that the b key returns to, normally
+// the setup screen; pass nil to disable b. The UI calls src.Stop when the
+// user quits or goes back.
+func Start(src *capture.Source, back func() tea.Model) Model {
+	ch := make(chan capture.Packet, packetBuffer)
+	go src.Run(ch)
+	m := New(src, ch)
+	m.back = back
+	return m
+}
+
 // New returns the UI for capture source src, which shows the packets that
-// arrive on in. It does not start the capture: call go src.Run(in) yourself.
-// The UI calls src.Stop when the user quits.
+// arrive on in. It does not start the capture; use Start for that, or call
+// go src.Run(in) yourself. The UI calls src.Stop when the user quits. The b
+// key is disabled; Start enables it.
 func New(src *capture.Source, in <-chan capture.Packet) Model {
+	ti := textinput.New()
+	ti.Prompt = ""
+	ti.CharLimit = 1024
 	m := Model{
+		input:  ti,
 		src:    src,
 		in:     in,
 		table:  table.New(table.WithColumns(columns(100)), table.WithFocused(true)),
@@ -102,8 +163,9 @@ func columns(width int) []table.Column {
 }
 
 // Update implements tea.Model. It handles msg, which is a window resize, a
-// tick or a key press; other messages are ignored. It returns the updated
-// model and the next command to run, if any.
+// tick, the result of a save or a key press; anything else goes to the file
+// name field while it is open. It returns the next model, which is the setup
+// screen after going back, and the next command to run, if any.
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
@@ -116,22 +178,54 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.drain()
 		return m, tick()
 
+	case savedMsg:
+		return m.saved(msg)
+
 	case tea.KeyMsg:
 		return m.handleKey(msg)
+	}
+	if m.mode == modeSave {
+		var cmd tea.Cmd
+		m.input, cmd = m.input.Update(msg) // cursor blink
+		return m, cmd
 	}
 	return m, nil
 }
 
-// handleKey applies key press msg. Global keys (quit, pause, toggles, clear)
-// are handled here; other keys go to the detail pane when it has focus, and
+// handleKey applies key press msg. ctrl+c always quits at once. While the
+// save prompt or the unsaved-packets question is showing, keys go there.
+// Otherwise global keys (quit, back, stop, save, pause, toggles, clear) are
+// handled here; other keys go to the detail pane when it has focus, and
 // otherwise to the table, where moving up turns following off and reaching
-// the last row turns it back on. It returns the updated model and the command
-// to run: tea.Quit for q, or whatever the table or viewport asked for.
+// the last row turns it back on. Any key clears the last notice. It returns
+// the next model and the command to run: tea.Quit to exit, or whatever the
+// table, viewport or next screen asked for.
 func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
-	switch msg.String() {
-	case "q", "ctrl+c":
+	if msg.String() == "ctrl+c" {
 		m.src.Stop()
 		return m, tea.Quit
+	}
+	switch m.mode {
+	case modeSave:
+		return m.handleSaveKey(msg)
+	case modeConfirm:
+		return m.handleConfirmKey(msg)
+	}
+	m.notice = ""
+
+	switch msg.String() {
+	case "q":
+		return m.leave(quit)
+	case "b":
+		if m.back == nil {
+			return m, nil
+		}
+		return m.leave(goBack)
+	case "s":
+		m.stopCapture()
+		return m, nil
+	case "w":
+		return m.promptSave(stay)
 	case " ":
 		m.paused = !m.paused
 		if !m.paused {
@@ -168,6 +262,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "c":
 		m.packets, m.rows, m.pending = nil, nil, nil
 		m.total, m.bytes = 0, 0
+		m.savedReceived = m.received // nothing left unsaved
 		m.counts = map[string]int{}
 		m.table.SetRows(nil)
 		m.detail.SetContent("")
@@ -200,6 +295,145 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 	m.refreshDetail(false)
 	return m, cmd
+}
+
+// stopCapture ends the capture but keeps the packets on screen. Packets
+// buffered while paused are added to the list. Packets already queued still
+// arrive on the next ticks; the status line says STOPPED once the capture
+// goroutine has finished. It returns nothing.
+func (m *Model) stopCapture() {
+	if m.stopped {
+		return
+	}
+	m.src.Stop()
+	m.userStopped = true
+	if m.paused {
+		m.paused = false
+		m.appendPackets(m.pending)
+		m.pending = nil
+	}
+	m.notice = "capture stopped · w to save, b for setup, q to quit"
+	m.noticeErr = false
+}
+
+// unsaved returns how many packets have arrived since the last save or
+// clear. Packets dropped from the list for being over maxPackets count too.
+func (m Model) unsaved() int {
+	return m.received - m.savedReceived
+}
+
+// leave does action (quit or goBack) once unsaved packets are dealt with. If
+// there are any, it asks first and returns the model in confirm mode;
+// otherwise it acts at once, as finish does.
+func (m Model) leave(action leaveAction) (tea.Model, tea.Cmd) {
+	if m.unsaved() > 0 && len(m.packets)+len(m.pending) > 0 {
+		m.mode, m.after = modeConfirm, action
+		return m, nil
+	}
+	return m.finish(action)
+}
+
+// finish carries out action without asking. For quit it stops the capture
+// and returns tea.Quit. For goBack it stops the capture and returns the
+// screen built by m.back, sized to the terminal, with its first command. For
+// stay it returns m unchanged and no command.
+func (m Model) finish(action leaveAction) (tea.Model, tea.Cmd) {
+	switch action {
+	case quit:
+		m.src.Stop()
+		return m, tea.Quit
+	case goBack:
+		m.src.Stop()
+		next := m.back()
+		if m.width > 0 {
+			next, _ = next.Update(tea.WindowSizeMsg{Width: m.width, Height: m.height})
+		}
+		return next, next.Init()
+	}
+	return m, nil
+}
+
+// handleConfirmKey answers the unsaved-packets question with key press msg:
+// s saves first (then carries out the pending action), d discards and
+// carries it out now, and esc or n cancels. Other keys are ignored. It
+// returns the next model and command.
+func (m Model) handleConfirmKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case "s", "w", "y":
+		return m.promptSave(m.after)
+	case "d":
+		m.mode = modeNormal
+		return m.finish(m.after)
+	case "esc", "n":
+		m.mode, m.after = modeNormal, stay
+	}
+	return m, nil
+}
+
+// promptSave opens the file name field, filled in with a timestamped default
+// name, and remembers action to carry out once the save succeeds. If there
+// is nothing to save it shows a notice instead. It returns the updated model
+// and the command that starts the field's cursor blinking.
+func (m Model) promptSave(action leaveAction) (tea.Model, tea.Cmd) {
+	if len(m.packets)+len(m.pending) == 0 {
+		m.mode, m.after = modeNormal, stay
+		m.notice, m.noticeErr = "nothing to save", true
+		return m, nil
+	}
+	m.mode, m.after = modeSave, action
+	m.input.SetValue(time.Now().Format("observe-20060102-150405.pcap"))
+	m.input.CursorEnd()
+	return m, m.input.Focus()
+}
+
+// handleSaveKey edits the file name with key press msg. Enter starts saving
+// in the background and returns the command that does it; esc cancels the
+// save and any pending action. It returns the next model and command.
+func (m Model) handleSaveKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case "enter":
+		path := strings.TrimSpace(m.input.Value())
+		if path == "" {
+			return m, nil
+		}
+		m.mode = modeNormal
+		m.input.Blur()
+		m.notice, m.noticeErr = "saving to "+path+"…", false
+		return m, saveCmd(path, slices.Concat(m.packets, m.pending), m.received)
+	case "esc":
+		m.mode, m.after = modeNormal, stay
+		m.input.Blur()
+		return m, nil
+	}
+	var cmd tea.Cmd
+	m.input, cmd = m.input.Update(msg)
+	return m, cmd
+}
+
+// saveCmd returns a command that writes packets to a new pcap file at path
+// and reports the outcome as a savedMsg carrying received, the Model's
+// received count when the save started.
+func saveCmd(path string, packets []capture.Packet, received int) tea.Cmd {
+	return func() tea.Msg {
+		err := capture.WritePcap(path, packets)
+		return savedMsg{path: path, n: len(packets), received: received, err: err}
+	}
+}
+
+// saved handles the outcome of a save, msg. On failure it shows the error and
+// drops any pending action. On success it marks the saved packets as saved,
+// says where they went, and carries out the pending action. It returns the
+// next model and command.
+func (m Model) saved(msg savedMsg) (tea.Model, tea.Cmd) {
+	action := m.after
+	m.after = stay
+	if msg.err != nil {
+		m.notice, m.noticeErr = "save failed: "+msg.err.Error(), true
+		return m, nil
+	}
+	m.savedReceived = max(m.savedReceived, msg.received)
+	m.notice, m.noticeErr = fmt.Sprintf("saved %d packets to %s", msg.n, msg.path), false
+	return m.finish(action)
 }
 
 // tableStyles returns the packet table's styles. The selected row is bright
@@ -238,6 +472,7 @@ loop:
 	if len(batch) == 0 {
 		return
 	}
+	m.received += len(batch)
 	if m.paused {
 		m.pending = append(m.pending, batch...)
 		if over := len(m.pending) - maxPackets; over > 0 {
@@ -396,18 +631,49 @@ func (m Model) View() string {
 	}
 
 	b.WriteString(m.statusLine() + "\n")
-	b.WriteString(dim.Render(m.helpLine()))
+	b.WriteString(m.bottomLine())
 	return b.String()
 }
 
+// bottomLine returns the last line of the screen, cut to the terminal width:
+// the file name field while saving, the unsaved-packets question while
+// confirming, otherwise the latest notice if there is one, or the key help.
+func (m Model) bottomLine() string {
+	var line string
+	switch {
+	case m.mode == modeSave:
+		line = live.Render("Save as ") + m.input.View() + dim.Render("  enter save · esc cancel")
+	case m.mode == modeConfirm:
+		what := "quitting"
+		if m.after == goBack {
+			what = "going back"
+		}
+		line = warn.Render(fmt.Sprintf("%d unsaved packets. Save before %s?", m.unsaved(), what)) +
+			dim.Render("  s save · d discard · esc cancel")
+	case m.notice != "" && m.noticeErr:
+		line = bad.Render(m.notice)
+	case m.notice != "":
+		line = live.Render(m.notice)
+	default:
+		line = dim.Render(m.helpLine())
+	}
+	if m.width > 0 {
+		line = lipgloss.NewStyle().MaxWidth(m.width).Render(line)
+	}
+	return line
+}
+
 // statusLine returns the styled status line: the capture state (live,
-// paused, stopped with the error if any, or end of file), whether the list
+// paused, stopped by an error, stopped by the user, or end of file; STOPPED
+// shows as soon as the user presses s), whether the list
 // is following, and the packet, byte and per-protocol counts.
 func (m Model) statusLine() string {
 	var state string
 	switch {
 	case m.stopped && m.src.Err() != nil:
 		state = bad.Render("■ STOPPED " + m.src.Err().Error())
+	case m.userStopped:
+		state = warn.Render("■ STOPPED")
 	case m.stopped && m.src.File:
 		state = live.Render("■ END OF FILE")
 	case m.stopped:
@@ -427,12 +693,16 @@ func (m Model) statusLine() string {
 }
 
 // helpLine returns the key help for whichever part of the screen has focus,
-// unstyled.
+// unstyled. b is only listed when there is a screen to go back to.
 func (m Model) helpLine() string {
 	if m.focusDetail {
 		return "↑/↓ scroll · tab back to list · x hex/layers · esc close · q quit"
 	}
-	return "↑/↓ select · enter details · space pause · f follow · c clear · x hex · tab focus details · q quit"
+	help := "↑/↓ select · enter details · space pause · s stop · w save · f follow · c clear · x hex · tab focus details"
+	if m.back != nil {
+		help += " · b setup"
+	}
+	return help + " · q quit"
 }
 
 // humanBytes formats a count of n bytes in binary units, such as "512 B" or

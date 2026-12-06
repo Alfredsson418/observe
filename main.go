@@ -13,18 +13,31 @@ import (
 	"github.com/Alfredsson418/observe/internal/ui"
 )
 
-// main parses the command-line flags, opens a pcap file (-r) or a live
-// capture, and runs the TUI until the user quits. With -l it lists the
-// interfaces instead. Any setup error is printed and exits with status 1.
+// defaultSnaplen is the most bytes kept per packet unless -s says otherwise:
+// enough for any normal frame.
+const defaultSnaplen = 65535
+
+// main starts observe in one of two ways. With no arguments it opens the
+// setup screen, where the user picks an interface and filter. Otherwise it
+// parses the flags, opens a pcap file (-r) or a live capture, and shows the
+// packets; with -l it lists the interfaces instead. Either way it runs until
+// the user quits. Any setup error is printed and exits with status 1.
 func main() {
 	iface := flag.String("i", "", "interface to capture on (default: first non-loopback interface)")
 	filter := flag.String("f", "", `BPF filter, e.g. "tcp port 443" (may also be given as trailing arguments)`)
 	file := flag.String("r", "", "read packets from a pcap/pcapng file instead of capturing live")
 	list := flag.Bool("l", false, "list available interfaces and exit")
-	snaplen := flag.Int("s", 65535, "snapshot length: max bytes captured per packet")
+	snaplen := flag.Int("s", defaultSnaplen, "snapshot length: max bytes captured per packet")
 	flag.Usage = func() {
-		fmt.Fprintf(os.Stderr, "Usage: observe [options] [filter expression]\n\nExamples:\n  observe -i en0\n  observe -i lo0 tcp port 8080\n\nOptions:\n")
+		fmt.Fprintf(os.Stderr, "Usage: observe [options] [filter expression]\n\n"+
+			"Run without arguments to choose the interface and filter interactively.\n\n"+
+			"Examples:\n  observe\n  observe -i en0\n  observe -i lo0 tcp port 8080\n\nOptions:\n")
 		flag.PrintDefaults()
+	}
+
+	if len(os.Args) == 1 {
+		runSetup()
+		return
 	}
 	flag.Parse()
 
@@ -53,11 +66,36 @@ func main() {
 	if err != nil {
 		fail(err)
 	}
-	packets := make(chan capture.Packet, 4096)
-	go src.Run(packets)
+	run(ui.Start(src, func() tea.Model {
+		// Going back from a capture started with flags: offer the full
+		// setup screen. If listing fails, it shows "no interfaces found".
+		devs, _ := capture.Devices()
+		return ui.NewSetup(devs, openLive)
+	}))
+}
 
-	if _, err := tea.NewProgram(ui.New(src, packets), tea.WithAltScreen()).Run(); err != nil {
-		src.Stop()
+// openLive opens a live capture on the interface named iface with the BPF
+// filter filter, keeping up to defaultSnaplen bytes per packet. It returns
+// the source or the error from capture.Open. The setup screen uses it.
+func openLive(iface, filter string) (*capture.Source, error) {
+	return capture.Open(iface, filter, defaultSnaplen)
+}
+
+// runSetup lists the capture interfaces and runs the setup screen, which
+// opens a live capture on the chosen one when the user presses Enter. It
+// exits with status 1 if the interfaces can't be listed.
+func runSetup() {
+	devs, err := capture.Devices()
+	if err != nil {
+		fail(err)
+	}
+	run(ui.NewSetup(devs, openLive))
+}
+
+// run shows model m full-screen until the user quits. It exits with status 1
+// if the terminal UI fails.
+func run(m tea.Model) {
+	if _, err := tea.NewProgram(m, tea.WithAltScreen()).Run(); err != nil {
 		fail(err)
 	}
 }

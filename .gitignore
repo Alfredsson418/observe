@@ -1,3 +1,4 @@
 /observe
 *.pcap
 *.pcapng
+.claude

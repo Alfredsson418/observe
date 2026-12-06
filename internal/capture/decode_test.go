@@ -94,6 +94,34 @@ func TestSummarizeARP(t *testing.T) {
 	}
 }
 
+// TestDefaultIndex checks that DefaultIndex prefers a routable IPv4 address,
+// then a routable IPv6 one, then the first device, and handles no devices.
+func TestDefaultIndex(t *testing.T) {
+	tests := []struct {
+		name string
+		devs []Device
+		want int
+	}{
+		{"none", nil, -1},
+		{"ipv4 wins", []Device{
+			{Name: "utun0", Addresses: []string{"fe80::1"}},
+			{Name: "lo0", Addresses: []string{"127.0.0.1", "::1"}},
+			{Name: "en6", Addresses: []string{"2001:db8::1"}},
+			{Name: "en0", Addresses: []string{"fe80::2", "192.168.1.2"}},
+		}, 3},
+		{"routable ipv6 next", []Device{
+			{Name: "utun0", Addresses: []string{"fe80::1"}},
+			{Name: "en6", Addresses: []string{"2001:db8::1"}},
+		}, 1},
+		{"else first", []Device{{Name: "lo0", Addresses: []string{"127.0.0.1"}}, {Name: "gif0"}}, 0},
+	}
+	for _, tt := range tests {
+		if got := DefaultIndex(tt.devs); got != tt.want {
+			t.Errorf("%s: DefaultIndex = %d, want %d", tt.name, got, tt.want)
+		}
+	}
+}
+
 // TestSummarizeICMP checks that an ICMP echo request shows the IP addresses
 // without ports and names the message type.
 func TestSummarizeICMP(t *testing.T) {
