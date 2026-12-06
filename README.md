@@ -82,7 +82,9 @@ narrow screens the tab names are shortened (Pkts, Procs, Conns, DNS).
 The Processes, Conversations and DNS tabs share their keys: `↑`/`↓` (and the
 other movement keys of the packet list) select a row, `enter` sets the
 display filter to the selected row's traffic and goes back to Packets, and
-`q`, `b` and `s` work as in the packet list. Their totals cover every packet
+`q`, `b`, `s`, `o` (options) and `/` (display filter) work as in the packet
+list. The options popup and the filter field open over the tab you are on,
+and closing them brings you back to it, with any change already applied. Their totals cover every packet
 since the capture started or was cleared (`c`), and update as packets
 arrive.
 
@@ -366,6 +368,31 @@ way first; the same goes for the other views.
 Connections with problems are coloured like problem packets, and reset ones
 like resets. `enter` sets the display filter to the highlighted connection's
 packets and goes back to the list. observe keeps the 10,000 most recently active connections.
+
+<h3 id="conversation-graph">Graph</h3>
+
+`v` swaps the table for a graph of who talks to whom, and back. Each host is
+a label (its address, or its name with `hostnames` on), and each pair of
+hosts that talked is joined by a line. Busy hosts that talk to many others
+end up in the middle with the rest around them.
+
+| Key | Action |
+| --- | --- |
+| `↑`/`↓` (`k`/`j`) | pick the next busier or quieter host |
+| `g`/`G` (`home`/`end`) | pick the busiest or quietest host |
+| `enter` | set the display filter to the picked host's traffic (`host ADDRESS`) and go back to the list |
+| `v` | back to the table |
+
+The picked host is highlighted, and its lines are drawn in the colour of
+their traffic, as rows are coloured (a reset, then a TCP problem, wins over a
+busier connection; colour rules apply). The other lines are dimmed. The line
+under the graph describes the picked host: its peers, connections, bytes
+sent and received, and TCP problems.
+
+The graph draws the busiest hosts that fit the screen, at most 40, and says
+how many quieter ones it left out. Hosts stay where they are while only the
+traffic changes; they move a little when a host or link comes or goes, or
+the screen is resized.
 
 <h2 id="dns">DNS</h2>
 

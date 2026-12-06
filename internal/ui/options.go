@@ -113,11 +113,11 @@ func (m Model) ruleAt(row int) (int, bool) {
 	return i, i >= 0 && i < len(m.list.Rules)
 }
 
-// openOptions opens the options popup on the filter row, with the field
+// openOptions opens the options popup over the tab on screen, on the filter row, with the field
 // holding the current display filter. It returns the updated model and the
 // command that starts the field's cursor blinking.
 func (m Model) openOptions() (tea.Model, tea.Cmd) {
-	m.mode = modeOptions
+	m.under, m.mode = m.tab(), modeOptions
 	m.options.err, m.options.status = "", ""
 	m.options.ruleErr, m.options.ruleStatus = "", ""
 	m.options.memErr, m.options.memStatus = "", ""
@@ -227,14 +227,14 @@ func (m Model) handleAddRuleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, cmd
 }
 
-// closeOptions closes the popup, dropping any filter or rule typed but not
-// applied, and keeps the colour settings for next time (see storeSettings).
+// closeOptions closes the popup, back to the tab it was opened over,
+// dropping any filter or rule typed but not applied, and keeps the colour settings for next time (see storeSettings).
 // It returns the updated model and, if the settings changed and are saved
 // to a file, the command that saves them.
 func (m Model) closeOptions() (tea.Model, tea.Cmd) {
-	m.mode = modeNormal
 	m.options.field.Blur()
 	m.options.ruleField.Blur()
+	m.leaveOverlay()
 	return m, m.storeSettings()
 }
 

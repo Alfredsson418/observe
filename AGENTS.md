@@ -64,6 +64,7 @@ internal/ui/
   filter.go                 the display filter typed with /
   procview.go               the Processes tab: traffic per program, enter filters to it
   convview.go               the Conversations tab: traffic per TCP/UDP connection, enter filters to it
+  convgraph.go              the Conversations tab as a graph of hosts (v): refreshGraph, graphView, picking a host
   dnsview.go                the DNS tab: names looked up, addresses, answer times; enter filters to them
   tables.go                 the tabs (tabs, switchTab, tabBar) and what the views of totals share: totals, tableList, tableKey
   columns.go                the packet list's columns: columnInfo, the user's choice and order, widths, cells
@@ -79,7 +80,9 @@ internal/ui/
     table.go                TableColumn, FitTable (drops columns on narrow screens), Pick
     help.go                 HelpItem, FitHelp: a help line fitted to the width
     overlay.go              Overlay (a popup over the screen), ScrollLines
-    globals.go              header lines, minFlexWidth
+    canvas.go               Canvas: braille-dot lines and text on a block of cells
+    layout.go               Layout: force-directed node placement, steady from earlier positions
+    globals.go              header lines, minFlexWidth, how Layout settles
 ```
 
 There are two entry points and both must keep working: running with no
@@ -153,7 +156,10 @@ no screen goes in `ui/widget`.
    that changes `m.filter` must go through `applyFilter`. Their columns come from `widget.FitTable`, which
    drops low-priority columns on narrow screens: build each row's cells in
    the full column order and pass them through `widget.Pick`. Keys they share
-   (←/→ to switch tabs, esc, q, b, s) go through `tableKey`. A new tab
+   (←/→ to switch tabs, esc, q, b, s, o, /) go through `tableKey`. The
+   options popup and the filter field open over a tab and return to it:
+   `m.under` remembers it, `tab()` says which tab is on screen (draw and
+   refresh by it, not by `m.mode`), and `leaveOverlay` goes back. A new tab
    needs a mode, an entry in `tabs` and `tabNames`, a case in `switchTab`,
    `refreshTables`, `View` and `bottomLine`, and a test in its own
    `_test.go`. In

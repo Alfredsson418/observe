@@ -109,6 +109,16 @@ type Model struct {
 	convList widget.List
 	convKeys []string
 
+	// The Conversations tab as a graph (v): whether it shows instead of the
+	// table, the graph as last built, where each host was drawn (by
+	// address), what the drawing was laid out for (see refreshGraph), and
+	// the picked host's address.
+	graphOn    bool
+	graph      convGraph
+	graphPos   map[string]widget.Point
+	graphShape string
+	graphPick  string
+
 	// The DNS tab: its list, and the name (with its type) on each of the
 	// list's rows.
 	nameList widget.List
@@ -117,6 +127,7 @@ type Model struct {
 	back          func() tea.Model // builds the setup screen; nil if unavailable
 	prefs         *Prefs           // settings, shared with the setup screen
 	mode          mode
+	under         mode        // the tab on screen under the options popup or the filter field (see tab)
 	after         leaveAction // what to do after the save prompt or confirm
 	input         textinput.Model
 	notice        string // one-off message shown instead of the help line

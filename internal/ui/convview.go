@@ -201,11 +201,15 @@ func msText(d time.Duration) string {
 	return fmt.Sprintf("%.1f ms", float64(d)/float64(time.Millisecond))
 }
 
-// refreshConversations rebuilds the conversations view's rows from the
-// totals, busiest first (by all bytes, then oldest first), keeping the
+// refreshConversations rebuilds the conversations view from the totals:
+// the graph when it is on (see refreshGraph), otherwise the table's rows, busiest first (by all bytes, then oldest first), keeping the
 // highlight on the same connection. Rows are coloured like the packet
 // list's, so colour rules apply. It returns nothing.
 func (m *Model) refreshConversations() {
+	if m.graphOn {
+		m.refreshGraph()
+		return
+	}
 	stats := make([]*convStat, 0, len(m.convs))
 	for _, s := range m.convs {
 		stats = append(stats, s)
@@ -268,16 +272,28 @@ func (m Model) openConversations() (tea.Model, tea.Cmd) {
 }
 
 // handleConversationsKey applies key press msg to the conversations view:
-// enter shows the highlighted connection's packets (as a display filter),
-// the keys every view of totals shares do what tableKey says, and movement
-// keys move the highlight. It returns the next model and command.
+// v switches between the table and the graph; enter shows the highlighted
+// connection's packets, or in the graph the picked host's (as a display
+// filter); the keys every view of totals shares do what tableKey says; and
+// movement keys move the highlight, or pick another host in the graph. It
+// returns the next model and command.
 func (m Model) handleConversationsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	m.notice = ""
 	if next, cmd, ok := m.tableKey(msg.String()); ok {
 		return next, cmd
 	}
-	if msg.String() == "enter" {
+	switch {
+	case msg.String() == "v":
+		m.graphOn = !m.graphOn
+		m.refreshConversations()
+		return m, nil
+	case msg.String() == "enter" && m.graphOn:
+		return m.showGraphHost(), nil
+	case msg.String() == "enter":
 		return m.showConversation()
+	case m.graphOn:
+		m, _ = m.handleGraphKey(msg.String())
+		return m, nil
 	}
 	m.convList.Update(msg)
 	return m, nil
@@ -319,5 +335,11 @@ func (m Model) showConversation() (tea.Model, tea.Cmd) {
 }
 
 // conversationsHelp returns the conversations view's key help, fitted to
-// the width.
-func (m Model) conversationsHelp() string { return m.tableHelp("show its packets") }
+// the width: in the graph, enter shows a host's traffic and v goes back to
+// the table.
+func (m Model) conversationsHelp() string {
+	if m.graphOn {
+		return m.tableHelp("show its traffic", widget.HelpItem{Text: "v table", Priority: 1})
+	}
+	return m.tableHelp("show its packets", widget.HelpItem{Text: "v graph", Priority: 1})
+}

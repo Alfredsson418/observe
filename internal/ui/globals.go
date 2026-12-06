@@ -42,6 +42,16 @@ const (
 	// maxConversations is how many connections the conversations view
 	// keeps; beyond it the least recently active is forgotten.
 	maxConversations = 10000
+	// maxGraphNodes is the most hosts the conversations graph draws; the
+	// quietest are left out beyond it, and sooner on small screens.
+	maxGraphNodes = 40
+	// minGraphLabel and maxGraphLabel bound how wide a host's label in the
+	// graph gets (the minimum fits an IPv4 address), and graphLabelRoom
+	// is how many label-sized areas of the screen each host gets, which
+	// caps the hosts drawn on small screens.
+	minGraphLabel  = 15
+	maxGraphLabel  = 24
+	graphLabelRoom = 8
 )
 
 // maxPacketSteps are the memory limits ←/→ step through in the options

@@ -86,18 +86,22 @@ func (m Model) View() string {
 	title += style.Dim.Render(fmt.Sprintf("%s · capture filter %s", source, filter))
 	b.WriteString(titleLine(title, buildCommit(), m.width) + "\n")
 
-	switch m.mode {
+	switch m.tab() {
 	case modeProcesses:
 		b.WriteString(m.procList.View() + "\n")
 	case modeConversations:
-		b.WriteString(m.convList.View() + "\n")
+		if m.graphOn {
+			b.WriteString(m.graphView() + "\n")
+		} else {
+			b.WriteString(m.convList.View() + "\n")
+		}
 	case modeNames:
 		b.WriteString(m.nameList.View() + "\n")
 	default:
 		b.WriteString(m.list.View() + "\n")
 	}
 
-	if m.showDetail && m.mode != modeProcesses && m.mode != modeConversations && m.mode != modeNames {
+	if m.showDetail && m.tab() == modeNormal {
 		box := style.Box
 		if m.focusDetail {
 			box = style.BoxFocus

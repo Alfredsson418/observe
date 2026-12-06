@@ -68,11 +68,11 @@ func (m *Model) tableList(prev widget.List, cols []widget.Column, rows []widget.
 	return m.list.Reshow(prev, cols, rows, cursor, max(m.height-3, 3))
 }
 
-// refreshTables rebuilds the view of totals on screen, if one is (see
-// refreshProcesses, refreshConversations and refreshNames). It returns
-// nothing.
+// refreshTables rebuilds the view of totals on screen, if one is, also
+// under the options popup or the filter field (see refreshProcesses,
+// refreshConversations and refreshNames). It returns nothing.
 func (m *Model) refreshTables() {
-	switch m.mode {
+	switch m.tab() {
 	case modeProcesses:
 		m.refreshProcesses()
 	case modeConversations:
@@ -80,6 +80,29 @@ func (m *Model) refreshTables() {
 	case modeNames:
 		m.refreshNames()
 	}
+}
+
+// tab returns the tab on screen: the mode itself on a tab, the tab the
+// options popup or the display filter field was opened over while one is
+// open, and otherwise (the save prompt, the unsaved-packets question) the
+// packet list, which they belong to.
+func (m Model) tab() mode {
+	switch {
+	case slices.Contains(m.tabs(), m.mode):
+		return m.mode
+	case m.mode == modeOptions || m.mode == modeFilter:
+		return m.under
+	}
+	return modeNormal
+}
+
+// leaveOverlay closes the options popup or the display filter field: it
+// goes back to the tab they were opened over, with its totals rebuilt, since
+// settings or the filter may have changed what it shows. It returns
+// nothing.
+func (m *Model) leaveOverlay() {
+	m.mode, m.under = m.under, modeNormal
+	m.refreshTables()
 }
 
 // tabs returns the screen's tabs in order: the packet list, the process
@@ -121,13 +144,11 @@ func (m Model) switchTab(delta int) (tea.Model, tea.Cmd) {
 
 // tabBar returns the tab bar for the title line: every tab's name, the one
 // on screen highlighted and in brackets (so it shows without colours too),
-// with short names if short is true. The options
-// popup and the prompts belong to the packet list's tab.
+// with short names if short is true. The options popup and the filter
+// field belong to the tab they were opened over (see tab), the other
+// prompts to the packet list's.
 func (m Model) tabBar(short bool) string {
-	current := m.mode
-	if !slices.Contains(m.tabs(), current) {
-		current = modeNormal
-	}
+	current := m.tab()
 	var b strings.Builder
 	for _, t := range m.tabs() {
 		name := tabNames[t][0]
@@ -145,7 +166,8 @@ func (m Model) tabBar(short bool) string {
 
 // tableKey handles key, a key press in a view of totals, if it is one they
 // all share: ←/→ switch tabs; esc goes back to the packets; q and b leave
-// as in the packet view; s stops the capture. It returns the next model and
+// as in the packet view; s stops the capture; o opens the options popup and
+// / the display filter field over the tab. It returns the next model and
 // command, and false if key is not one of these.
 func (m Model) tableKey(key string) (tea.Model, tea.Cmd, bool) {
 	var next tea.Model = m
@@ -167,6 +189,10 @@ func (m Model) tableKey(key string) (tea.Model, tea.Cmd, bool) {
 	case "s":
 		m.stopCapture()
 		next = m
+	case "o":
+		next, cmd = m.openOptions()
+	case "/":
+		next, cmd = m.openFilter()
 	default:
 		return m, nil, false
 	}
@@ -174,13 +200,17 @@ func (m Model) tableKey(key string) (tea.Model, tea.Cmd, bool) {
 }
 
 // tableHelp returns the key help of a view of totals, fitted to the width:
-// the ways out, enter's action what, moving, and switching tabs.
-func (m Model) tableHelp(what string) string {
+// the ways out, enter's action what, switching tabs, the view's own extra
+// keys, moving, and the options popup and display filter.
+func (m Model) tableHelp(what string, extra ...widget.HelpItem) string {
 	items := []widget.HelpItem{{Text: "q quit", Priority: 0}}
 	if m.back != nil {
 		items = append(items, widget.HelpItem{Text: "b setup", Priority: 0})
 	}
 	items = append(items, widget.HelpItem{Text: "esc packets", Priority: 0}, widget.HelpItem{Text: "←/→ tabs", Priority: 1},
-		widget.HelpItem{Text: "enter " + what, Priority: 1}, widget.HelpItem{Text: "↑/↓ select", Priority: 2})
+		widget.HelpItem{Text: "enter " + what, Priority: 1})
+	items = append(items, extra...)
+	items = append(items, widget.HelpItem{Text: "↑/↓ select", Priority: 2},
+		widget.HelpItem{Text: "o options", Priority: 3}, widget.HelpItem{Text: "/ filter", Priority: 3})
 	return widget.FitHelp(items, m.width)
 }

@@ -11,11 +11,11 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 )
 
-// openFilter opens the display filter field, filled in with the current
-// filter. It returns the updated model and the command that starts the
+// openFilter opens the display filter field under the tab on screen,
+// filled in with the current filter. It returns the updated model and the command that starts the
 // field's cursor blinking.
 func (m Model) openFilter() (tea.Model, tea.Cmd) {
-	m.mode, m.filterErr = modeFilter, ""
+	m.under, m.mode, m.filterErr = m.tab(), modeFilter, ""
 	m.input.SetValue(m.filter.String())
 	m.input.CursorEnd()
 	return m, m.input.Focus()
@@ -25,7 +25,8 @@ func (m Model) openFilter() (tea.Model, tea.Cmd) {
 // expression after every change so mistakes show while typing. Enter applies
 // a valid expression (empty shows everything) and closes the field; an
 // invalid one keeps the field open with the error. Esc closes the field and
-// keeps the old filter. It returns the next model and command.
+// keeps the old filter. Either way the tab it was opened over is shown
+// again. It returns the next model and command.
 func (m Model) handleFilterKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "enter":
@@ -34,9 +35,10 @@ func (m Model) handleFilterKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.filterErr = err.Error()
 			return m, nil
 		}
-		m.mode, m.filterErr = modeNormal, ""
+		m.filterErr = ""
 		m.input.Blur()
 		m.applyFilter(f)
+		m.leaveOverlay()
 		if f == nil {
 			m.notice = "display filter cleared"
 		} else {
@@ -45,8 +47,9 @@ func (m Model) handleFilterKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.noticeErr = false
 		return m, nil
 	case "esc":
-		m.mode, m.filterErr = modeNormal, ""
+		m.filterErr = ""
 		m.input.Blur()
+		m.leaveOverlay()
 		return m, nil
 	}
 	var cmd tea.Cmd
