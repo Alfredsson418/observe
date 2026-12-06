@@ -71,7 +71,7 @@ func (m Model) Init() tea.Cmd { return tick() }
 
 func columns(width int) []table.Column {
 	const (
-		no, ts, proto, length = 7, 11, 7, 6
+		no, ts, proto, length = 7, 11, 10, 6
 		ncols                 = 7
 	)
 	// Each cell has one column of padding on either side.
@@ -234,7 +234,7 @@ func (m *Model) appendPackets(batch []capture.Packet) {
 	for _, p := range batch {
 		m.total++
 		m.bytes += p.Length
-		m.counts[category(p.Proto)]++
+		m.counts[category(p)]++
 		m.packets = append(m.packets, p)
 		m.rows = append(m.rows, table.Row{
 			fmt.Sprint(p.No),
@@ -259,19 +259,18 @@ func (m *Model) appendPackets(batch []capture.Packet) {
 	m.refreshDetail(false)
 }
 
-// category buckets protocols for the status-bar counters.
-func category(proto string) string {
-	switch proto {
+// category buckets packets for the status-bar counters.
+func category(p capture.Packet) string {
+	if p.Transport != "" {
+		return p.Transport
+	}
+	switch p.Proto {
 	case "ICMP", "ICMPv6":
 		return "ICMP"
 	case "ARP":
 		return "ARP"
-	case "DNS", "mDNS", "UDP", "DHCP", "NTP", "SSDP", "SNMP":
-		return "UDP"
-	case "IPv4", "IPv6", "":
-		return "Other"
 	}
-	return "TCP"
+	return "Other"
 }
 
 func (m *Model) selected() (capture.Packet, bool) {

@@ -36,7 +36,7 @@ func send(m Model, msgs ...tea.Msg) Model {
 func feed(ch chan capture.Packet, from, n int) {
 	for i := from; i < from+n; i++ {
 		ch <- capture.Packet{No: i, Time: time.Unix(0, 0), Length: 60, Src: "a", Dst: "b",
-			Proto: "TCP", Info: fmt.Sprintf("pkt-%d", i), Data: []byte{1, 2, 3}}
+			Proto: "TCP", Transport: "TCP", Info: fmt.Sprintf("pkt-%d", i), Data: []byte{1, 2, 3}}
 	}
 }
 

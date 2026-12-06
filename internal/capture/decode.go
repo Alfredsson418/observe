@@ -10,26 +10,6 @@ import (
 	"github.com/google/gopacket/layers"
 )
 
-// wellKnown names common ports so the protocol column says more than TCP/UDP.
-var wellKnown = map[uint16]string{
-	20: "FTP", 21: "FTP", 22: "SSH", 23: "Telnet", 25: "SMTP", 53: "DNS",
-	67: "DHCP", 68: "DHCP", 80: "HTTP", 110: "POP3", 123: "NTP", 143: "IMAP",
-	161: "SNMP", 443: "TLS", 465: "SMTPS", 587: "SMTP", 853: "DoT", 993: "IMAPS",
-	995: "POP3S", 1900: "SSDP", 3306: "MySQL", 3389: "RDP", 5353: "mDNS",
-	5432: "Postgres", 6379: "Redis", 8080: "HTTP", 8443: "TLS",
-}
-
-func portName(a, b uint16) string {
-	// Prefer the lower (usually server) port.
-	if a > b {
-		a, b = b, a
-	}
-	if n, ok := wellKnown[a]; ok {
-		return n
-	}
-	return wellKnown[b]
-}
-
 // summarize fills the list columns of p from the decoded packet.
 func summarize(p *Packet, pkt gopacket.Packet) {
 	var srcIP, dstIP net.IP
@@ -66,16 +46,16 @@ func summarize(p *Packet, pkt gopacket.Packet) {
 
 	switch tl := pkt.TransportLayer().(type) {
 	case *layers.TCP:
-		p.Proto = "TCP"
-		if n := portName(uint16(tl.SrcPort), uint16(tl.DstPort)); n != "" {
+		p.Proto, p.Transport = "TCP", "TCP"
+		if n := portName(uint16(tl.SrcPort), uint16(tl.DstPort), "tcp"); n != "" {
 			p.Proto = n
 		}
 		p.Src, p.Dst = hostPort(srcIP, uint16(tl.SrcPort)), hostPort(dstIP, uint16(tl.DstPort))
 		p.Info = fmt.Sprintf("%d → %d [%s] Seq=%d Ack=%d Win=%d Len=%d",
 			tl.SrcPort, tl.DstPort, tcpFlags(tl), tl.Seq, tl.Ack, tl.Window, len(tl.Payload))
 	case *layers.UDP:
-		p.Proto = "UDP"
-		if n := portName(uint16(tl.SrcPort), uint16(tl.DstPort)); n != "" {
+		p.Proto, p.Transport = "UDP", "UDP"
+		if n := portName(uint16(tl.SrcPort), uint16(tl.DstPort), "udp"); n != "" {
 			p.Proto = n
 		}
 		p.Src, p.Dst = hostPort(srcIP, uint16(tl.SrcPort)), hostPort(dstIP, uint16(tl.DstPort))

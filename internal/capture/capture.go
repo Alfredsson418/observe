@@ -18,15 +18,16 @@ import (
 
 // Packet is one captured frame plus the summary fields shown in the list.
 type Packet struct {
-	No       int
-	Time     time.Time
-	Length   int // length on the wire
-	Src      string
-	Dst      string
-	Proto    string
-	Info     string
-	Data     []byte // captured bytes (may be shorter than Length)
-	LinkType layers.LinkType
+	No        int
+	Time      time.Time
+	Length    int // length on the wire
+	Src       string
+	Dst       string
+	Proto     string // most specific protocol name, e.g. "DNS" or "SSH"
+	Transport string // "TCP", "UDP", or "" for neither
+	Info      string
+	Data      []byte // captured bytes (may be shorter than Length)
+	LinkType  layers.LinkType
 }
 
 // Source is an open capture on one interface, or a pcap file being read.
