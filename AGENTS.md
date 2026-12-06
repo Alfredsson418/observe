@@ -85,9 +85,9 @@ internal/ui/
   convview.go               the Conversations tab: traffic per TCP/UDP connection, enter filters to it
   convgraph.go              the Conversations tab as a graph of hosts (v): refreshGraph, graphView, graphInfo
   dnsview.go                the DNS tab: names looked up, addresses, answer times; enter filters to them
-  protoview.go              the Protocols tab: traffic per Proto name, share and rate; enter filters to it
+  protoview.go              the Traffic tab's table: traffic per Proto name (and All), share and rate; enter filters to it
   activity.go               activity: bytes per second over the last minute (rate, sparkline) for the tabs
-  traffic.go                the Traffic tab: timeline (per-second ring in totals) and its chart, zoom and scroll
+  traffic.go                the Traffic tab: timeline (per-second rings: all and per protocol), the chart of the picked row, zoom and scroll
   netmap.go                 what the Map tab knows: hosts, MACs and ARP in totals, gatewayMAC, roles, services
   mapview.go                the Map tab: refreshMap (nodes, links, steady layout), the drawing and panel, keys
   scanview.go               the scan popup (p on the Map tab), running a scan (drainScan, stopScan), its panel lines

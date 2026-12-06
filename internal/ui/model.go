@@ -32,7 +32,6 @@ const (
 	modeOptions                   // the analysis options popup is open
 	modeProcesses                 // the Processes tab replaces the list
 	modeConversations             // the Conversations tab replaces the list
-	modeProtocols                 // the Protocols tab replaces the list
 	modeTraffic                   // the Traffic tab replaces the list
 	modeNames                     // the DNS tab replaces the list
 	modeMap                       // the Map tab replaces the list
@@ -122,7 +121,8 @@ type Model struct {
 	graph     convGraph
 	graphPlot widget.Graph
 
-	// The Protocols tab: its list, and the protocol on each of its rows.
+	// The Traffic tab's table: its list, and the protocol on each of its
+	// rows ("" for the All row).
 	protoList  widget.List
 	protoNames []string
 
@@ -317,8 +317,6 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.handleProcessesKey(msg)
 	case modeConversations:
 		return m.handleConversationsKey(msg)
-	case modeProtocols:
-		return m.handleProtocolsKey(msg)
 	case modeTraffic:
 		return m.handleTrafficKey(msg)
 	case modeNames:

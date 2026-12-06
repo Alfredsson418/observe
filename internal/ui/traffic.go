@@ -1,6 +1,8 @@
 // The Traffic tab: bytes (or packets) per second over time as a chart, so
-// bursts, stalls and the moment a problem started show at a glance. Seconds
-// with TCP problems or resets are marked under the chart.
+// bursts, stalls and the moment a problem started show at a glance, over
+// the table of protocols (protoview.go). The chart draws all traffic, or
+// the protocol picked in the table. Seconds with TCP problems or resets are
+// marked under the chart.
 
 package ui
 
@@ -28,10 +30,16 @@ type timeline struct {
 	problems [timelineSeconds]int
 }
 
-// countTraffic adds packet p to the timeline: its bytes, and a problem if
-// it has a TCP problem or is a reset. It returns nothing.
+// countTraffic adds packet p to the timeline of all traffic and to the
+// last minute's activity of the All row. It returns nothing.
 func (t *totals) countTraffic(p packet.Packet) {
-	tl := t.timeline
+	t.timeline.add(p)
+	t.allActivity.add(p.Time, p.Length)
+}
+
+// add counts packet p in tl: its bytes, and a problem if it has a TCP
+// problem or is a reset. A nil tl counts nothing. It returns nothing.
+func (tl *timeline) add(p packet.Packet) {
 	if tl == nil {
 		return
 	}
@@ -138,18 +146,50 @@ func rateText(v float64, packets bool) string {
 	return humanBytes(int(v+0.5)) + "/s"
 }
 
+// trafficSplit returns how many lines of the Traffic tab the chart and
+// the table under it take, for a table of rows rows: the table gets what
+// its rows need, at most half, and the chart the rest.
+func (m Model) trafficSplit(rows int) (chart, table int) {
+	h := max(m.height-3, 2*trafficMinChart)
+	table = min(widget.ListHeight(rows), h/2)
+	table = max(table, min(widget.ListHeight(1), h-trafficMinChart))
+	return h - table, table
+}
+
+// trafficTimeline returns the timeline the chart draws: all traffic's on
+// the All row, else the picked protocol's (nil if it has none), and what
+// it is of, for the summary line.
+func (m Model) trafficTimeline() (*timeline, string) {
+	name := m.pickedProtocol()
+	if name == "" {
+		return m.timeline, "all traffic"
+	}
+	if s := m.protos[name]; s != nil {
+		return s.timeline, name
+	}
+	return nil, name
+}
+
 // trafficView returns the Traffic tab as the lines between the title and
-// the status line: the scale on the left and the chart, a row of problem
-// marks, a time axis, and a line with the peak, average and latest rate.
-// The chart ends at m.procsNow less m.trafficBack seconds.
+// the status line: the chart (see trafficChart), then the table of
+// protocols.
 func (m Model) trafficView() string {
-	h := max(m.height-3, 6)
+	chartH, _ := m.trafficSplit(len(m.protoNames))
+	return m.trafficChart(chartH) + "\n" + m.protoList.View()
+}
+
+// trafficChart returns the chart as h lines: the scale on the left and the
+// chart, a row of problem marks, a time axis, and a line with what it
+// shows and the peak, average and latest rate. The chart ends at
+// m.procsNow less m.trafficBack seconds.
+func (m Model) trafficChart(h int) string {
 	labelW := trafficLabelWidth
 	w := max(m.width-labelW, 10)
-	chartH := h - 3 // less the marks, the axis and the info line
+	chartH := max(h-3, 1) // less the marks, the axis and the info line
 	zoom := trafficZooms[m.trafficZoom]
 	end := m.procsNow - m.trafficBack
-	pts := m.timeline.trafficPoints(2*w, zoom, end, m.trafficPackets)
+	tl, what := m.trafficTimeline()
+	pts := tl.trafficPoints(2*w, zoom, end, m.trafficPackets)
 
 	peak, sum, at := 0.0, 0.0, 0
 	for i, p := range pts {
@@ -203,7 +243,10 @@ func (m Model) trafficView() string {
 	if m.trafficPackets {
 		unit = "packets"
 	}
-	info := unit + " per second"
+	info := what + ": " + unit + " per second"
+	if tl == nil {
+		info = what + ": no timeline kept (only the first " + fmt.Sprint(maxProtoTimelines) + " protocols seen get one)"
+	}
 	if m.trafficBack > 0 {
 		info += fmt.Sprintf(" · ending %s ago", durationText(time.Duration(m.trafficBack)*time.Second))
 	}
@@ -220,14 +263,16 @@ func (m Model) trafficView() string {
 // openTraffic shows the Traffic tab. It returns the updated model.
 func (m Model) openTraffic() (tea.Model, tea.Cmd) {
 	m.mode = modeTraffic
+	m.refreshProtocols()
 	return m, nil
 }
 
 // handleTrafficKey applies key press msg to the Traffic tab: the keys
-// every view of totals shares do what tableKey says; u switches between
-// bytes and packets; + and - zoom in and out; [ and ] move back and
-// forward in time by half a screen; G or end goes back to the latest
-// second. It returns the next model and command.
+// every view of totals shares do what tableKey says; enter shows the
+// picked protocol's packets; u switches between bytes and packets; + and -
+// zoom in and out; [ and ] move back and forward in time by half a screen;
+// n goes back to the latest second; movement keys pick a row of the table,
+// which the chart then draws. It returns the next model and command.
 func (m Model) handleTrafficKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	m.notice = ""
 	if next, cmd, ok := m.tableKey(msg.String()); ok {
@@ -245,21 +290,19 @@ func (m Model) handleTrafficKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.trafficBack = min(m.trafficBack+span, timelineSeconds)
 	case "]":
 		m.trafficBack = max(m.trafficBack-span, 0)
-	case "G", "end":
+	case "n":
 		m.trafficBack = 0
+	case "enter":
+		return m.showProtocol()
+	default:
+		m.protoList.Update(msg)
 	}
 	return m, nil
 }
 
 // trafficHelp returns the Traffic tab's key help, fitted to the width.
 func (m Model) trafficHelp() string {
-	items := []widget.HelpItem{{Text: "q quit"}}
-	if m.back != nil {
-		items = append(items, widget.HelpItem{Text: "b setup"})
-	}
-	items = append(items, widget.HelpItem{Text: "esc packets"}, widget.HelpItem{Text: "←/→ tabs", Priority: 1},
-		widget.HelpItem{Text: "u bytes/packets", Priority: 1}, widget.HelpItem{Text: "+/- zoom", Priority: 1},
-		widget.HelpItem{Text: "[/] earlier/later", Priority: 2}, widget.HelpItem{Text: "G latest", Priority: 3},
-		widget.HelpItem{Text: "o options", Priority: 3}, widget.HelpItem{Text: "/ filter", Priority: 3})
-	return widget.FitHelp(items, m.width)
+	return m.tableHelp("show its packets", widget.HelpItem{Text: "u bytes/packets", Priority: 1},
+		widget.HelpItem{Text: "+/- zoom", Priority: 1}, widget.HelpItem{Text: "[/] earlier/later", Priority: 2},
+		widget.HelpItem{Text: "n latest", Priority: 3})
 }

@@ -24,10 +24,14 @@ type totals struct {
 	convs    map[string]*convStat
 	protos   map[string]*protoStat
 	names    map[string]*nameStat
-	timeline *timeline            // per second, for the Traffic tab
-	hosts    map[string]*hostStat // by IP address, for the Map tab
-	macs     macIPs
-	arp      map[string]*arpAsk // ARP requests by the address asked for
+	timeline *timeline // per second, for the Traffic tab
+	// allActivity is all traffic's last minute, for the Traffic tab's All
+	// row; protoTimelines counts the protocols given a timeline.
+	allActivity    activity
+	protoTimelines int
+	hosts          map[string]*hostStat // by IP address, for the Map tab
+	macs           macIPs
+	arp            map[string]*arpAsk // ARP requests by the address asked for
 }
 
 // newTotals returns totals that have counted nothing.
@@ -89,7 +93,7 @@ func (m *Model) refreshTables() {
 		m.refreshProcesses()
 	case modeConversations:
 		m.refreshConversations()
-	case modeProtocols:
+	case modeTraffic:
 		m.refreshProtocols()
 	case modeNames:
 		m.refreshNames()
@@ -122,14 +126,14 @@ func (m *Model) leaveOverlay() {
 }
 
 // tabs returns the screen's tabs in order: the packet list, the process
-// view when the capture knows processes, then the conversations,
-// protocols, DNS, traffic and map views.
+// view when the capture knows processes, then the conversations, DNS,
+// traffic and map views.
 func (m Model) tabs() []mode {
 	tabs := []mode{modeNormal}
 	if m.src.HasProcesses() {
 		tabs = append(tabs, modeProcesses)
 	}
-	return append(tabs, modeConversations, modeProtocols, modeNames, modeTraffic, modeMap)
+	return append(tabs, modeConversations, modeNames, modeTraffic, modeMap)
 }
 
 // tabNames are each tab's name on the tab bar, in full and short for
@@ -138,7 +142,6 @@ var tabNames = map[mode][2]string{
 	modeNormal:        {"Packets", "Pkts"},
 	modeProcesses:     {"Processes", "Procs"},
 	modeConversations: {"Conversations", "Conns"},
-	modeProtocols:     {"Protocols", "Protos"},
 	modeNames:         {"DNS", "DNS"},
 	modeTraffic:       {"Traffic", "Traffic"},
 	modeMap:           {"Map", "Map"},
@@ -155,8 +158,6 @@ func (m Model) switchTab(delta int) (tea.Model, tea.Cmd) {
 		return m.openProcesses()
 	case modeConversations:
 		return m.openConversations()
-	case modeProtocols:
-		return m.openProtocols()
 	case modeTraffic:
 		return m.openTraffic()
 	case modeNames:

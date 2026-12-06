@@ -72,7 +72,7 @@ func TestSettingsOnEveryTab(t *testing.T) {
 		t.Fatalf("esc should go back to the graph, mode %v", m.mode)
 	}
 
-	m = send(m, key("right"), key("right"), key("/"))
+	m = send(m, key("right"), key("/"))
 	if m.mode != modeFilter || m.tab() != modeNames || !strings.Contains(stripANSI(m.View()), "[DNS]") {
 		t.Fatalf("/ should open the filter field on the DNS tab, mode %v", m.mode)
 	}

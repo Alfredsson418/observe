@@ -1,6 +1,7 @@
-// The Protocols tab: traffic per protocol (the packet list's Proto column),
-// busiest first, with its share of all bytes, its rate and its last minute.
-// Enter shows the highlighted protocol's packets in the list.
+// The Traffic tab's table: traffic per protocol (the packet list's Proto
+// column), busiest first, with its share of all bytes, its rate and its
+// last minute, under an "All" row. The row picked says what the chart above
+// it draws; enter shows that protocol's packets in the list.
 
 package ui
 
@@ -26,10 +27,13 @@ type protoStat struct {
 	bytes      int
 	class      packet.Class // the kind of traffic, for colouring
 	activity                // bytes per second lately
+	timeline   *timeline    // per second, for the chart; nil past maxProtoTimelines
 }
 
-// countProtocol adds packet p to the per-protocol totals. Packets without
-// a Proto are not counted. It returns nothing.
+// countProtocol adds packet p to the per-protocol totals, and to its
+// protocol's timeline if it has one: the first maxProtoTimelines protocols
+// seen get one. Packets without a Proto are not counted. It returns
+// nothing.
 func (t *totals) countProtocol(p packet.Packet) {
 	if p.Proto == "" {
 		return
@@ -37,8 +41,13 @@ func (t *totals) countProtocol(p packet.Packet) {
 	s := t.protos[p.Proto]
 	if s == nil {
 		s = &protoStat{name: p.Proto, transports: map[string]bool{}, class: packet.ClassOther}
+		if t.protoTimelines < maxProtoTimelines {
+			s.timeline = &timeline{}
+			t.protoTimelines++
+		}
 		t.protos[p.Proto] = s
 	}
+	s.timeline.add(p)
 	s.packets++
 	s.bytes += p.Length
 	if p.Transport != "" {
@@ -81,24 +90,30 @@ func shareText(part, all int) string {
 	return fmt.Sprintf("%-*s %5.1f%%", shareBarCells, string(bar), frac*100)
 }
 
-// protoColumns lists the Protocols tab's columns: the name takes what the
-// others leave; the counts make way first on narrow screens.
+// protoColumns lists the Traffic tab's table columns: the name takes what
+// the others leave; the counts make way first on narrow screens.
 var protoColumns = []widget.TableColumn{
 	{Title: "Protocol", Width: 0}, {Title: "Transport", Width: 9, Priority: 3}, {Title: "Packets", Width: 9, Priority: 2},
 	{Title: "Bytes", Width: 10, Priority: 1}, {Title: "Share", Width: shareBarCells + 7, Priority: 0},
 	{Title: "Rate", Width: 10, Priority: 1}, {Title: "Last minute", Width: sparkCells, Priority: 2},
 }
 
-// refreshProtocols rebuilds the Protocols tab's rows from the totals,
-// busiest first (by bytes, then by name), keeping the highlight on the same
-// protocol. Rows are coloured like the packets of that protocol, so colour
-// rules by protocol apply. It returns nothing.
+// refreshProtocols rebuilds the Traffic tab's table from the totals: an
+// "All" row, then the protocols busiest first (by bytes, then by name),
+// keeping the highlight on the same protocol. Rows are coloured like the
+// packets of that protocol, so colour rules by protocol apply. The table
+// takes the lines under the chart (see trafficSplit). It returns nothing.
 func (m *Model) refreshProtocols() {
 	stats := make([]*protoStat, 0, len(m.protos))
-	all := 0
+	all, packets := 0, 0
+	transports := map[string]bool{}
 	for _, s := range m.protos {
 		stats = append(stats, s)
 		all += s.bytes
+		packets += s.packets
+		for t := range s.transports {
+			transports[t] = true
+		}
 	}
 	slices.SortFunc(stats, func(a, b *protoStat) int {
 		return cmp.Or(cmp.Compare(b.bytes, a.bytes), cmp.Compare(a.name, b.name))
@@ -109,54 +124,46 @@ func (m *Model) refreshProtocols() {
 		selected = m.protoNames[i]
 	}
 	keep, cols := widget.FitTable(protoColumns, m.width)
-	rows := make([]widget.Row, len(stats))
-	m.protoNames = make([]string, len(stats))
+	total := &protoStat{name: "All", transports: transports, packets: packets, bytes: all, class: packet.ClassOther, activity: m.allActivity}
+	rows := []widget.Row{{Cells: widget.Pick([]string{
+		total.name, total.transportText(), strconv.Itoa(packets), humanBytes(all), shareText(all, all),
+		humanBytes(total.rate(m.procsNow)) + "/s", total.spark(m.procsNow),
+	}, keep), Class: packet.ClassOther}}
+	m.protoNames = []string{""}
 	cursor := 0
-	for i, s := range stats {
-		rows[i] = widget.Row{Cells: widget.Pick([]string{
+	for _, s := range stats {
+		if s.name == selected {
+			cursor = len(rows)
+		}
+		rows = append(rows, widget.Row{Cells: widget.Pick([]string{
 			s.name, s.transportText(), strconv.Itoa(s.packets), humanBytes(s.bytes), shareText(s.bytes, all),
 			humanBytes(s.rate(m.procsNow)) + "/s", s.spark(m.procsNow),
-		}, keep), Class: s.class, Proto: s.name}
-		m.protoNames[i] = s.name
-		if s.name == selected {
-			cursor = i
-		}
+		}, keep), Class: s.class, Proto: s.name})
+		m.protoNames = append(m.protoNames, s.name)
 	}
-	m.protoList = m.tableList(m.protoList, cols, rows, cursor)
+	_, tableH := m.trafficSplit(len(rows))
+	m.protoList = m.list.Reshow(m.protoList, cols, rows, cursor, tableH)
 }
 
-// openProtocols shows the Protocols tab. It returns the updated model.
-func (m Model) openProtocols() (tea.Model, tea.Cmd) {
-	m.mode = modeProtocols
-	m.refreshProtocols()
-	return m, nil
-}
-
-// handleProtocolsKey applies key press msg to the Protocols tab: enter
-// shows the highlighted protocol's packets (as a display filter), the keys
-// every view of totals shares do what tableKey says, and movement keys
-// move the highlight. It returns the next model and command.
-func (m Model) handleProtocolsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
-	m.notice = ""
-	if next, cmd, ok := m.tableKey(msg.String()); ok {
-		return next, cmd
+// pickedProtocol returns the protocol picked in the Traffic tab's table,
+// or "" for the All row.
+func (m Model) pickedProtocol() string {
+	if i := m.protoList.Cursor(); i >= 0 && i < len(m.protoNames) {
+		return m.protoNames[i]
 	}
-	if msg.String() == "enter" {
-		return m.showProtocol()
-	}
-	m.protoList.Update(msg)
-	return m, nil
+	return ""
 }
 
 // showProtocol sets the display filter to the highlighted protocol's
-// packets ("protocol NAME") and goes back to the packet list. It returns
-// the updated model.
+// packets ("protocol NAME") and goes back to the packet list; on the All
+// row it goes back without changing the filter. It returns the updated
+// model.
 func (m Model) showProtocol() (tea.Model, tea.Cmd) {
-	i := m.protoList.Cursor()
-	if i < 0 || i >= len(m.protoNames) {
+	name := m.pickedProtocol()
+	if name == "" {
+		m.mode = modeNormal
 		return m, nil
 	}
-	name := m.protoNames[i]
 	f, err := m.compileFilter(fmt.Sprintf("protocol %q", name))
 	if err != nil || f == nil {
 		m.notice, m.noticeErr = "can't filter for "+name+" · esc packets", true
@@ -167,6 +174,3 @@ func (m Model) showProtocol() (tea.Model, tea.Cmd) {
 	m.notice, m.noticeErr = fmt.Sprintf("showing %d %s packets · / to change", len(m.shown), name), false
 	return m, nil
 }
-
-// protocolsHelp returns the Protocols tab's key help, fitted to the width.
-func (m Model) protocolsHelp() string { return m.tableHelp("show its packets") }

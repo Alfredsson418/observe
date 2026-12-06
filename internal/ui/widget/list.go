@@ -81,6 +81,10 @@ func (l *List) SetHeight(h int) {
 	l.scroll()
 }
 
+// ListHeight returns how many lines a List needs to show rows rows under
+// its header.
+func ListHeight(rows int) int { return rows + headerLines }
+
 // Height returns how many lines the list takes, its header included.
 func (l *List) Height() int { return l.height }
 

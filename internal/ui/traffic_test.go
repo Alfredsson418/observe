@@ -73,8 +73,8 @@ func TestTrafficView(t *testing.T) {
 	if m.trafficZoom != 0 || m.trafficBack == 0 || !strings.Contains(stripANSI(m.View()), "ago") {
 		t.Errorf("+ should stop at 1s per dot and [ go back in time: zoom %d back %d", m.trafficZoom, m.trafficBack)
 	}
-	if m = send(m, key("]"), key("["), key("G")); m.trafficBack != 0 {
-		t.Errorf("G should go back to the latest second, %d", m.trafficBack)
+	if m = send(m, key("]"), key("["), key("n")); m.trafficBack != 0 {
+		t.Errorf("n should go back to the latest second, %d", m.trafficBack)
 	}
 
 	f, err := m.compileFilter("protocol nothing")

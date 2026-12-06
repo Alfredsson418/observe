@@ -52,9 +52,8 @@ Live capture needs root, or Wireshark's ChmodBPF on macOS.
 | Packets | every packet, with a detail pane and hex dump |
 | Processes | traffic per program on this machine (live captures) |
 | Conversations | traffic per TCP/UDP connection, or a graph of who talks to whom (`v`) |
-| Protocols | traffic per protocol, with share and rate |
 | DNS | names looked up, their answers and answer times |
-| Traffic | bytes or packets per second over time, with problem marks |
+| Traffic | bytes or packets per second over time, with problem marks, over traffic per protocol |
 | Map | the local network and the internet around the gateway, each host's open ports, port scans and finding quiet hosts |
 
 `←`/`→` switch tabs and `esc` goes back to Packets. On every tab, `enter`

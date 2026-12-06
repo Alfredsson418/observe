@@ -3,27 +3,7 @@
 Planned work, agreed but not started. Each entry says what it is for and how
 it fits the code. Follow AGENTS.md as usual.
 
-## 1. Merge the Protocols and Traffic tabs
-
-**What for:** one place for "what is the traffic, and when".
-
-**Shows:** the traffic chart on top and the protocol table under it.
-Selecting a protocol row draws the chart for that protocol only (all
-traffic when no row, or an "All" row, is picked). `enter` still filters the
-packet list to the protocol.
-
-**How:**
-- The chart needs a timeline per protocol. A full hour ring per protocol is
-  about 100 KB, so keep rings for the busiest few protocols only (a cap in
-  `globals.go`), or keep a shorter ring per protocol.
-- Keys clash. The table uses ↑/↓, `g`/`G` and `enter`, and the chart uses
-  `G` for "latest". Give the chart's "latest" another key, and keep `u`,
-  `+`/`-` and `[`/`]` for the chart.
-- One tab fewer: drop `modeProtocols` from `tabs`, `tabNames`, `switchTab`
-  and `View`, and update the tab-order tests (`TestConversationViewWayOut`,
-  `TestDNSViewWayOut`, `TestSettingsOnEveryTab`) and the docs.
-
-## 2. Follow stream
+## 1. Follow stream
 
 **What for:** to read what a TCP connection actually carried.
 
@@ -42,7 +22,7 @@ where data wasn't captured.
   file.
 - UDP "streams" can come later, as datagrams in order.
 
-## 3. Packet search
+## 2. Packet search
 
 **What for:** to find packets by what they contain, which filters can't
 do.
@@ -59,7 +39,7 @@ status line says "match 3 of 41".
 - Matches are packet indexes. Clearing, trimming and filtering change the
   indexes, so redo or drop the search when they happen.
 
-## 4. Time search
+## 3. Time search
 
 **What for:** to get to the moment something happened, e.g. a spike in the
 Traffic chart.
@@ -81,7 +61,7 @@ Traffic chart.
 - Packets are held in time order, so jumping is a binary search over
   `shown`.
 
-## 5. Alerts tab
+## 4. Alerts tab
 
 **What for:** one list of everything that looks wrong, so problems don't
 have to be found tab by tab.
@@ -107,7 +87,7 @@ how many times. Alerts are:
   settings file if users will want to tune them.
 - Rows coloured by how serious the alert is.
 
-## 6. Hop count
+## 5. Hop count
 
 **What for:** to see how far away a remote host is without sending anything.
 
@@ -123,7 +103,7 @@ and in its host popup.
   sends say nothing, so skip them.
 - Passive, so it works in files too.
 
-## 7. Trace route
+## 6. Trace route
 
 **What for:** to see the routers between the gateway and a remote host,
 and where on that path delay starts or packets stop.

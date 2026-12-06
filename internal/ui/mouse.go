@@ -116,6 +116,10 @@ func (m Model) click(x, y int) (tea.Model, tea.Cmd) {
 	if l == nil {
 		return m, nil
 	}
+	if m.mode == modeTraffic { // the table is under the chart
+		chart, _ := m.trafficSplit(len(m.protoNames))
+		y -= chart
+	}
 	i, ok := l.RowAt(y)
 	if !ok {
 		return m, nil
@@ -140,7 +144,7 @@ func nodeAt(boxes []widget.Box, x, y int) int {
 }
 
 // tabList returns the list on the tab on screen, or nil if it shows none
-// (the traffic chart, the map, the conversations graph).
+// (the map, the conversations graph).
 func (m *Model) tabList() *widget.List {
 	switch m.mode {
 	case modeNormal:
@@ -151,7 +155,7 @@ func (m *Model) tabList() *widget.List {
 		if !m.graphOn {
 			return &m.convList
 		}
-	case modeProtocols:
+	case modeTraffic:
 		return &m.protoList
 	case modeNames:
 		return &m.nameList

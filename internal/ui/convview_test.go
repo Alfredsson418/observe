@@ -129,13 +129,13 @@ func TestConversationViewWayOut(t *testing.T) {
 		m = send(m, key("right"))
 		seen = append(seen, m.mode)
 	}
-	if want := []mode{modeProcesses, modeConversations, modeProtocols, modeNames, modeTraffic, modeMap, modeNormal, modeProcesses}; !slices.Equal(seen, want) {
+	if want := []mode{modeProcesses, modeConversations, modeNames, modeTraffic, modeMap, modeNormal, modeProcesses, modeConversations}; !slices.Equal(seen, want) {
 		t.Fatalf("→ went through %v, want %v (wrapping around)", seen, want)
 	}
-	if m = send(m, key("left"), key("left")); m.mode != modeMap {
+	if m = send(m, key("left"), key("left"), key("left")); m.mode != modeMap {
 		t.Fatalf("← should go back through the tabs, got %v", m.mode)
 	}
-	if bar := stripANSI(m.View()); !containsAll(bar, "Pkts", "Procs", "Conns", "Protos", "DNS", "Traffic", "[Map]") {
+	if bar := stripANSI(m.View()); !containsAll(bar, "Pkts", "Procs", "Conns", "DNS", "Traffic", "[Map]") {
 		t.Errorf("the title should show the tabs:\n%s", bar)
 	}
 }

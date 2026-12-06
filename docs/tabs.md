@@ -33,11 +33,6 @@ active connections are kept.
 coloured by their traffic, and the line under the graph sums it up. At most
 40 hosts are drawn.
 
-## Protocols
-
-Traffic per name in the Proto column: transport, packets, bytes, share of
-all bytes, rate and the last minute.
-
 ## DNS
 
 One row per name and record type looked up: the latest addresses, the result
@@ -47,9 +42,16 @@ left out, and DNS over HTTPS or TLS can't be seen.
 
 ## Traffic
 
-Bytes per second over time (`u` for packets). `▲` marks seconds with a TCP
-problem or reset. The line under the chart gives the peak, average and
-latest rate. `+`/`-` zoom, `[`/`]` move through the last hour.
+A chart of bytes per second over time (`u` for packets), over a table of
+traffic per name in the Proto column: transport, packets, bytes, share of
+all bytes, rate and the last minute.
+
+The chart draws the row picked in the table: the **All** row for all
+traffic, or one protocol. `enter` shows that protocol's packets. `▲` marks
+seconds with a TCP problem or reset. The line under the chart says what it
+shows and gives the peak, average and latest rate. `+`/`-` zoom, `[`/`]`
+move through the last hour, `n` goes back to now. The first 24 protocols
+seen keep their own chart; later ones have only their row.
 
 ## Map
 

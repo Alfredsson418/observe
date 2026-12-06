@@ -1,4 +1,4 @@
-// Activity over the last minute, which the Processes and Protocols tabs show
+// Activity over the last minute, which the Processes and Traffic tabs show
 // as a rate and a small graph.
 
 package ui

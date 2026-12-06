@@ -93,8 +93,6 @@ func (m Model) View() string {
 		} else {
 			b.WriteString(m.convList.View() + "\n")
 		}
-	case modeProtocols:
-		b.WriteString(m.protoList.View() + "\n")
 	case modeNames:
 		b.WriteString(m.nameList.View() + "\n")
 	case modeTraffic:
@@ -167,8 +165,6 @@ func (m Model) bottomLine() string {
 		line = style.Dim.Render(m.processesHelp())
 	case m.mode == modeConversations:
 		line = style.Dim.Render(m.conversationsHelp())
-	case m.mode == modeProtocols:
-		line = style.Dim.Render(m.protocolsHelp())
 	case m.mode == modeNames:
 		line = style.Dim.Render(m.namesHelp())
 	case m.mode == modeTraffic:

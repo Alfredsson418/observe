@@ -68,10 +68,11 @@ Traffic:
 
 | Key | Action |
 | --- | --- |
+| `↑`/`↓` | pick a protocol to chart (All for everything) |
 | `u` | bytes or packets per second |
 | `+`/`-` | zoom in / out |
 | `[`/`]` | earlier / later |
-| `G`/`End` | back to now |
+| `n` | back to now |
 
 ## Mouse
 

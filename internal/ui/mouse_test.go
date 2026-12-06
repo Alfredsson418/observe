@@ -72,11 +72,14 @@ func findText(t *testing.T, view, text string) (x, y int) {
 // TestClickTabs checks a click on a tab's name in the title line opens it.
 func TestClickTabs(t *testing.T) {
 	m, _ := stoppable(t, 3, nil)
-	for _, name := range []string{"Conns", "Traffic", "Map", "Pkts"} {
+	for _, tab := range []mode{modeConversations, modeTraffic, modeMap, modeNormal} {
+		name := tabNames[tab][0]
+		if m.shortTabs() {
+			name = tabNames[tab][1]
+		}
 		x, y := findText(t, m.View(), name)
-		m = send(m, clickOn(x+1, y))
-		if got := tabNames[m.mode][1]; got != name {
-			t.Fatalf("clicking %s opened %s", name, got)
+		if m = send(m, clickOn(x+1, y)); m.mode != tab {
+			t.Fatalf("clicking %s opened %s", name, tabNames[m.mode][0])
 		}
 	}
 }
