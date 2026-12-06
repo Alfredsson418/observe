@@ -425,6 +425,9 @@ func (m Model) mapPanel(width, n int) []string {
 			add(plain, " MAC %s", macText(mac))
 		}
 		add(plain, " sent %s · received %s", humanBytes(h.sent), humanBytes(h.recv))
+		if hops := hopsText(h); hops != "" && node.role == roleRemote {
+			add(plain, " %s", hops)
+		}
 		for _, warn := range m.mapWarnings(h) {
 			add(bad, " ! %s", warn)
 		}

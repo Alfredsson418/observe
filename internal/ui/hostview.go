@@ -330,7 +330,11 @@ func (m Model) hostAbout(node mapNode) []string {
 	if len(about) > 0 {
 		lines = append(lines, strings.Join(about, " · "))
 	}
-	lines = append(lines, style.Dim.Render(fmt.Sprintf("%s · sent %s · received %s", node.role, humanBytes(h.sent), humanBytes(h.recv))))
+	about = []string{node.role.String(), "sent " + humanBytes(h.sent), "received " + humanBytes(h.recv)}
+	if hops := hopsText(h); hops != "" && node.role == roleRemote {
+		about = append(about, hops)
+	}
+	lines = append(lines, style.Dim.Render(strings.Join(about, " · ")))
 	for _, warn := range m.mapWarnings(h) {
 		lines = append(lines, style.Bad.Render("! "+warn))
 	}

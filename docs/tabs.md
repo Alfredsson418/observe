@@ -74,9 +74,13 @@ look for hosts:
   and laptops often make up their address; those say `private address`.
 
 The panel beside the map describes the picked host: its addresses, role,
-traffic, the **services** it offers and **uses**, scan results, and
-warnings (its address claimed by another MAC, ARP requests nobody
-answered).
+traffic, how many hops away a remote host is, the **services** it offers
+and **uses**, scan results, and warnings (its address claimed by another
+MAC, ARP requests nobody answered).
+
+The hop count is worked out from the packets the host sent, without
+sending anything: senders start the TTL at 64, 128 or 255, and every router
+on the way takes one off.
 
 ### Host popup
 

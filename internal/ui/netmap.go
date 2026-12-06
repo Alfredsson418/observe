@@ -9,6 +9,7 @@ package ui
 
 import (
 	"cmp"
+	"fmt"
 	"maps"
 	"net"
 	"slices"
@@ -32,6 +33,7 @@ type hostStat struct {
 	packets    int
 	first      time.Time // when it was first seen
 	last       time.Time
+	hops       int // the fewest routers its packets crossed (see hopCount); -1 before any IP packet from it
 
 	// For the Alerts tab: TCP problems and resets in its connections, and
 	// passwords sent to it in clear text, by protocol, with when the
@@ -93,7 +95,7 @@ func (t *totals) host(ip string, at time.Time) *hostStat {
 			}
 			delete(t.hosts, oldest)
 		}
-		h = &hostStat{ip: ip, otherMACs: map[string]bool{}, cleartext: map[string]int{}, first: at}
+		h = &hostStat{ip: ip, otherMACs: map[string]bool{}, cleartext: map[string]int{}, first: at, hops: -1}
 		t.hosts[ip] = h
 	}
 	return h
@@ -118,6 +120,9 @@ func (t *totals) countHosts(p packet.Packet) {
 		h.last = p.Time
 		h.name = cmp.Or(p.SrcHost, h.name)
 		h.self = h.self || (p.Process != "" && p.Sent)
+		if n, ok := hopCount(p.TTL); ok && (h.hops < 0 || n < h.hops) {
+			h.hops = n
+		}
 		if p.SrcMAC != "" && !isMulticastMAC(p.SrcMAC) {
 			h.mac = p.SrcMAC
 			t.sawMAC(p.SrcMAC, src)
@@ -146,6 +151,34 @@ func (t *totals) countHosts(p packet.Packet) {
 			}
 		}
 	}
+}
+
+// hopCount returns how many routers a packet that arrived with IP TTL (or
+// IPv6 hop limit) ttl crossed: senders start at 64, 128 or 255, so it is
+// the next of those at or above ttl, less ttl. It returns false for a ttl
+// of 0 (not IP).
+func hopCount(ttl uint8) (int, bool) {
+	if ttl == 0 {
+		return 0, false
+	}
+	for _, start := range []int{64, 128, 255} {
+		if int(ttl) <= start {
+			return start - int(ttl), true
+		}
+	}
+	return 0, false // not reached: ttl is at most 255
+}
+
+// hopsText returns how far away h is for the map's panel and the host
+// popup, e.g. "about 12 hops away", or "" if no packet from h said.
+func hopsText(h *hostStat) string {
+	switch {
+	case h.hops < 0:
+		return ""
+	case h.hops == 1:
+		return "about 1 hop away"
+	}
+	return fmt.Sprintf("about %d hops away", h.hops)
 }
 
 // sawMAC records that Ethernet address mac carried IP address ip,

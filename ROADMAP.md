@@ -61,23 +61,7 @@ Traffic chart.
 - Packets are held in time order, so jumping is a binary search over
   `shown`.
 
-## 4. Hop count
-
-**What for:** to see how far away a remote host is without sending anything.
-
-**Shows:** "about 12 hops away" for a remote host in the Map tab's panel
-and in its host popup.
-
-**How:**
-- Remote hosts almost always start the IP TTL (IPv6: hop limit) at 64, 128
-  or 255. The next one up, minus the TTL that arrived, is the number of
-  routers in between.
-- `Packet.TTL` already holds it. Keep each host's smallest hop count in
-  `totals`, from packets it sent. Packets this machine
-  sends say nothing, so skip them.
-- Passive, so it works in files too.
-
-## 5. Trace route
+## 4. Trace route
 
 **What for:** to see the routers between the gateway and a remote host,
 and where on that path delay starts or packets stop.

@@ -42,9 +42,13 @@ func mapModelWith(t *testing.T, width, extra int) Model {
 	n := 0
 	tcp := func(src, dst, srcMAC, dstMAC string, sp, dp uint16, flags, proto string, sent bool, length int) {
 		n++
+		ttl := uint8(64) // local hosts' packets arrive untouched; remote ones 12 routers away
+		if srcMAC == gwMAC {
+			ttl = 52
+		}
 		ch <- packet.Packet{No: n, Time: base.Add(time.Duration(n) * time.Second), Src: src, Dst: dst,
 			SrcMAC: srcMAC, DstMAC: dstMAC, SrcPort: sp, DstPort: dp, Transport: "TCP", Proto: proto,
-			Flags: flags, Length: length, Process: "curl", Sent: sent}
+			Flags: flags, Length: length, Process: "curl", Sent: sent, TTL: ttl}
 	}
 	arp := func(reply bool, senderMAC, senderIP, targetIP string) {
 		n++
@@ -279,5 +283,42 @@ func TestMapServiceFilter(t *testing.T) {
 	m = send(m, key("down"), key("tab"), key("enter"))
 	if m.mode != modeNormal || m.filter == nil || !strings.Contains(m.notice, "631/tcp IPP") {
 		t.Errorf("enter should filter to the service, got mode %v, notice %q", m.mode, m.notice)
+	}
+}
+
+// TestHopCount checks hops are counted from the TTL senders start with,
+// that a host keeps its fewest, and that the panel and host popup show
+// them for remote hosts only.
+func TestHopCount(t *testing.T) {
+	for ttl, want := range map[uint8]int{64: 0, 52: 12, 65: 63, 128: 0, 117: 11, 255: 0, 240: 15, 1: 63} {
+		if got, ok := hopCount(ttl); !ok || got != want {
+			t.Errorf("hopCount(%d) = %d, %v; want %d", ttl, got, ok, want)
+		}
+	}
+	if _, ok := hopCount(0); ok {
+		t.Error("a TTL of 0 is no IP packet and says nothing")
+	}
+	tot := newTotals()
+	for _, ttl := range []uint8{50, 52, 0} {
+		tot.count(packet.Packet{Src: "93.184.216.34:443", Dst: "192.168.1.10:50000", TTL: ttl})
+	}
+	if h := tot.hosts["93.184.216.34"]; h.hops != 12 {
+		t.Errorf("the fewest hops should be kept: got %d", h.hops)
+	}
+	if h := tot.hosts["192.168.1.10"]; h.hops != -1 {
+		t.Errorf("a host that sent nothing has no hop count, got %d", h.hops)
+	}
+
+	m := mapModel(t, 140)
+	m.mapPlot.Pick = "93.184.216.34"
+	if view := stripANSI(m.View()); !strings.Contains(view, "about 12 hops away") {
+		t.Errorf("the panel should say how far the remote host is:\n%s", view)
+	}
+	if view := stripANSI(send(m, key("enter")).View()); !strings.Contains(view, "about 12 hops away") {
+		t.Errorf("the host popup should say how far the remote host is:\n%s", view)
+	}
+	m.mapPlot.Pick = "192.168.1.20"
+	if strings.Contains(stripANSI(m.View()), "hops away") {
+		t.Error("a local host is no hops away: the panel shouldn't say")
 	}
 }
