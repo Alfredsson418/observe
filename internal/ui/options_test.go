@@ -6,12 +6,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Alfredsson418/observe/internal/config"
+	"github.com/Alfredsson418/observe/internal/packet"
+	"github.com/Alfredsson418/observe/internal/ui/widget"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
-	"github.com/charmbracelet/x/ansi"
-	"github.com/muesli/termenv"
-
-	"github.com/Alfredsson418/observe/internal/capture"
 )
 
 // esc is the esc key press.
@@ -85,28 +84,28 @@ func TestOptionsColours(t *testing.T) {
 	m, _ := filterable(t, 2)
 	m = toRow(t, send(m, key("o")), optColours)
 	m = send(m, key(" "))
-	if !m.list.plain {
+	if !m.list.Plain {
 		t.Fatal("space on the colours row should turn colours off")
 	}
 	m = send(m, key("x"))
-	if m.list.plain {
+	if m.list.Plain {
 		t.Fatal("x should turn them back on")
 	}
 
 	m = send(m, key("j"), key("enter")) // first class: TCP
-	if !m.list.off[capture.ClassTCP] || m.list.off[capture.ClassUDP] {
-		t.Fatalf("only TCP should be off: %v", m.list.off)
+	if !m.list.Off[packet.ClassTCP] || m.list.Off[packet.ClassUDP] {
+		t.Fatalf("only TCP should be off: %v", m.list.Off)
 	}
 	m = send(m, key("n"))
-	for _, c := range classInfo {
-		if !m.list.off[c.class] {
-			t.Fatalf("n should switch %s off", c.name)
+	for _, c := range widget.ClassInfo {
+		if !m.list.Off[c.Class] {
+			t.Fatalf("n should switch %s off", c.Name)
 		}
 	}
 	m = send(m, key("a"))
-	for _, c := range classInfo {
-		if m.list.off[c.class] {
-			t.Fatalf("a should switch %s on", c.name)
+	for _, c := range widget.ClassInfo {
+		if m.list.Off[c.Class] {
+			t.Fatalf("a should switch %s on", c.Name)
 		}
 	}
 
@@ -171,8 +170,8 @@ func TestColourRules(t *testing.T) {
 	}
 
 	m = typeRule(m, "8080")
-	if len(m.list.rules) != 1 || m.list.rules[0] != (colourRule{port: 8080}) {
-		t.Fatalf("rules = %v, want port 8080 in the first colour", m.list.rules)
+	if len(m.list.Rules) != 1 || m.list.Rules[0] != (widget.Rule{Port: 8080}) {
+		t.Fatalf("rules = %v, want port 8080 in the first colour", m.list.Rules)
 	}
 	if !strings.Contains(m.View(), "port 8080 is now red") || m.options.cursor != m.addRuleRow() {
 		t.Fatal("should confirm the new rule and stay on the add-rule row")
@@ -187,7 +186,7 @@ func TestColourRules(t *testing.T) {
 		"proto:":    "not a protocol name",
 	} {
 		m = typeRule(m, text)
-		if !strings.Contains(m.options.ruleErr, want) || len(m.list.rules) != 1 {
+		if !strings.Contains(m.options.ruleErr, want) || len(m.list.Rules) != 1 {
 			t.Errorf("%q: error %q, want it to mention %q", text, m.options.ruleErr, want)
 		}
 		m.options.ruleField.SetValue("")
@@ -200,15 +199,15 @@ func TestColourRules(t *testing.T) {
 	m.options.ruleField.SetValue("")
 
 	m = typeRule(m, "Google Chrome")
-	if m.list.rules[1] != (colourRule{process: "Google Chrome", colour: 1}) || !strings.Contains(m.View(), "process Google Chrome is now orange") {
-		t.Fatalf("second rule should be the process in the next unused colour: %v", m.list.rules[1])
+	if m.list.Rules[1] != (widget.Rule{Process: "Google Chrome", Colour: 1}) || !strings.Contains(m.View(), "process Google Chrome is now orange") {
+		t.Fatalf("second rule should be the process in the next unused colour: %v", m.list.Rules[1])
 	}
 	if m = typeRule(m, "google chrome"); !strings.Contains(m.options.ruleErr, "already has a colour") {
 		t.Errorf("processes should be compared without case: %q", m.options.ruleErr)
 	}
 	m.options.ruleField.SetValue("")
-	if m = typeRule(m, "Proto:SSH"); len(m.list.rules) != 3 || m.list.rules[2].protocol != "SSH" {
-		t.Fatalf("proto:SSH should add a protocol rule: %v", m.list.rules)
+	if m = typeRule(m, "Proto:SSH"); len(m.list.Rules) != 3 || m.list.Rules[2].Protocol != "SSH" {
+		t.Fatalf("proto:SSH should add a protocol rule: %v", m.list.Rules)
 	}
 	m = send(m, tea.KeyMsg{Type: tea.KeyUp})
 	m = send(m, key("d")) // remove the protocol rule again
@@ -218,17 +217,17 @@ func TestColourRules(t *testing.T) {
 		t.Fatalf("expected the process rule highlighted, cursor %d", m.options.cursor)
 	}
 	m = send(m, key("right"))
-	if m.list.rules[1].colour != 2 {
-		t.Fatalf("→ should move to the next colour, got %d", m.list.rules[1].colour)
+	if m.list.Rules[1].Colour != 2 {
+		t.Fatalf("→ should move to the next colour, got %d", m.list.Rules[1].Colour)
 	}
 	m = send(m, key("left"), key("left"), key("left"))
-	if m.list.rules[1].colour != len(m.list.palette)-1 {
-		t.Fatalf("← should wrap around to the last colour, got %d", m.list.rules[1].colour)
+	if m.list.Rules[1].Colour != len(m.list.Palette)-1 {
+		t.Fatalf("← should wrap around to the last colour, got %d", m.list.Rules[1].Colour)
 	}
 
 	m = send(m, key("d"))
-	if len(m.list.rules) != 1 || m.list.rules[0].port != 8080 {
-		t.Fatalf("d should remove the process rule: %v", m.list.rules)
+	if len(m.list.Rules) != 1 || m.list.Rules[0].Port != 8080 {
+		t.Fatalf("d should remove the process rule: %v", m.list.Rules)
 	}
 	if m.options.cursor != m.addRuleRow() || !m.options.ruleField.Focused() {
 		t.Fatal("after removing the last rule the add-rule row should be highlighted and focused")
@@ -245,31 +244,31 @@ func TestColourRules(t *testing.T) {
 // switch turns them off too.
 func TestRuleColoursRows(t *testing.T) {
 	m, _ := filterable(t, 2)
-	if m.rows[0].ports != [2]uint16{50000, 53} || m.rows[0].proto != m.packets[0].Proto {
-		t.Fatalf("rows should carry the packet's ports and Proto, got %v %q", m.rows[0].ports, m.rows[0].proto)
+	if m.rows[0].Ports != [2]uint16{50000, 53} || m.rows[0].Proto != m.packets[0].Proto {
+		t.Fatalf("rows should carry the packet's ports and Proto, got %v %q", m.rows[0].Ports, m.rows[0].Proto)
 	}
 
 	l := defaultList(nil)
-	l.off[capture.ClassDNS] = true
-	l.rules = []colourRule{{port: 53, colour: 3}, {port: 50000, colour: 5}, {protocol: "ssh", colour: 6}}
-	dns := row{class: capture.ClassDNS, ports: [2]uint16{50000, 53}, proto: "DNS"}
-	style, ok := l.rowStyle(dns)
-	if !ok || style.GetForeground() != l.palette[3].style.GetForeground() {
+	l.Off[packet.ClassDNS] = true
+	l.Rules = []widget.Rule{{Port: 53, Colour: 3}, {Port: 50000, Colour: 5}, {Protocol: "ssh", Colour: 6}}
+	dns := widget.Row{Class: packet.ClassDNS, Ports: [2]uint16{50000, 53}, Proto: "DNS"}
+	st, ok := l.RowStyle(dns)
+	if !ok || st.GetForeground() != l.Palette[3].Style.GetForeground() {
 		t.Fatal("the first matching rule (port 53, green) should win, even with DNS switched off")
 	}
-	other := row{class: capture.ClassTCP, ports: [2]uint16{50000, 443}}
-	if style, _ := l.rowStyle(other); style.GetForeground() != l.palette[5].style.GetForeground() {
+	other := widget.Row{Class: packet.ClassTCP, Ports: [2]uint16{50000, 443}}
+	if st, _ := l.RowStyle(other); st.GetForeground() != l.Palette[5].Style.GetForeground() {
 		t.Fatal("a source-port match should colour the row")
 	}
-	if style, _ := l.rowStyle(row{class: capture.ClassTCP, ports: [2]uint16{1, 2}}); style.GetForeground() != l.styles[capture.ClassTCP].GetForeground() {
+	if st, _ := l.RowStyle(widget.Row{Class: packet.ClassTCP, Ports: [2]uint16{1, 2}}); st.GetForeground() != l.Styles[packet.ClassTCP].GetForeground() {
 		t.Fatal("rows matching no rule keep their class colour")
 	}
-	ssh := row{class: capture.ClassTCP, ports: [2]uint16{22, 60000}, proto: "SSH"}
-	if style, _ := l.rowStyle(ssh); style.GetForeground() != l.palette[6].style.GetForeground() {
+	ssh := widget.Row{Class: packet.ClassTCP, Ports: [2]uint16{22, 60000}, Proto: "SSH"}
+	if st, _ := l.RowStyle(ssh); st.GetForeground() != l.Palette[6].Style.GetForeground() {
 		t.Fatal("a service rule should colour rows whose Proto matches, in any case")
 	}
-	l.plain = true
-	if _, ok := l.rowStyle(dns); ok {
+	l.Plain = true
+	if _, ok := l.RowStyle(dns); ok {
 		t.Fatal("with colours off, colour rules must not colour rows either")
 	}
 }
@@ -302,55 +301,19 @@ func TestOptionsScrollsOnShortScreens(t *testing.T) {
 // colours are off or their class is switched off.
 func TestClassStyleRespectsSwitches(t *testing.T) {
 	l := defaultList(nil)
-	if _, ok := l.classStyle(capture.ClassDNS); !ok {
+	if _, ok := l.ClassStyle(packet.ClassDNS); !ok {
 		t.Fatal("DNS should be coloured by default")
 	}
-	l.off[capture.ClassDNS] = true
-	if _, ok := l.classStyle(capture.ClassDNS); ok {
+	l.Off[packet.ClassDNS] = true
+	if _, ok := l.ClassStyle(packet.ClassDNS); ok {
 		t.Fatal("DNS switched off should not be coloured")
 	}
-	if _, ok := l.classStyle(capture.ClassTCP); !ok {
+	if _, ok := l.ClassStyle(packet.ClassTCP); !ok {
 		t.Fatal("other classes should keep their colour")
 	}
-	l.plain = true
-	if _, ok := l.classStyle(capture.ClassTCP); ok {
+	l.Plain = true
+	if _, ok := l.ClassStyle(packet.ClassTCP); ok {
 		t.Fatal("no class should be coloured with colours off")
-	}
-}
-
-// TestOverlay checks that overlay centres the box, keeps every line the
-// screen's width, pads short lines, and stops colours bleeding into or out
-// of the box.
-func TestOverlay(t *testing.T) {
-	profile := lipgloss.ColorProfile()
-	t.Cleanup(func() { lipgloss.SetColorProfile(profile) })
-	lipgloss.SetColorProfile(termenv.ANSI256)
-
-	red := lipgloss.NewStyle().Background(lipgloss.Color("124"))
-	screen := strings.Join([]string{
-		strings.Repeat(".", 20),
-		red.Render(strings.Repeat("r", 20)),
-		"short",
-		strings.Repeat(".", 20),
-	}, "\n")
-	got := strings.Split(overlay(screen, "AB\nCD", 20), "\n")
-
-	if plain := ansi.Strip(got[1]); plain != "rrrrrrrrrABrrrrrrrrr" {
-		t.Errorf("line 1: %q", plain)
-	}
-	if plain := ansi.Strip(got[2]); plain != "short    CD         " {
-		t.Errorf("line 2 (padded): %q", plain)
-	}
-	if ansi.Strip(got[0]) != strings.Repeat(".", 20) || ansi.Strip(got[3]) != strings.Repeat(".", 20) {
-		t.Error("lines the box doesn't cover must not change")
-	}
-	for i, line := range got {
-		if w := ansi.StringWidth(line); w != 20 {
-			t.Errorf("line %d is %d wide", i, w)
-		}
-	}
-	if !strings.Contains(got[1], "\x1b[0mAB\x1b[0m") {
-		t.Errorf("box not separated from the coloured background by resets: %q", got[1])
 	}
 }
 
@@ -363,13 +326,13 @@ func TestHostnames(t *testing.T) {
 	p.DstHost = "example.org"
 	ch <- p
 	m = send(m, tickMsg{})
-	if got := m.rows[0].cells[3]; got != fmt.Sprintf("example.org:%d", p.DstPort) || m.rows[0].cells[2] != p.Src {
-		t.Fatalf("destination %q, source %q: want the name with its port, and the address where no name is known", got, m.rows[0].cells[2])
+	if got := m.rows[0].Cells[3]; got != fmt.Sprintf("example.org:%d", p.DstPort) || m.rows[0].Cells[2] != p.Src {
+		t.Fatalf("destination %q, source %q: want the name with its port, and the address where no name is known", got, m.rows[0].Cells[2])
 	}
 
 	m = send(toRow(t, send(m, key("o")), optHostnames), key(" "))
-	if m.hostnames || m.rows[0].cells[3] != p.Dst || m.shownRows[0].cells[3] != p.Dst {
-		t.Fatalf("switching names off should show addresses at once, got %q", m.rows[0].cells[3])
+	if m.hostnames || m.rows[0].Cells[3] != p.Dst || m.shownRows[0].Cells[3] != p.Dst {
+		t.Fatalf("switching names off should show addresses at once, got %q", m.rows[0].Cells[3])
 	}
 	if !strings.Contains(stripANSI(m.optionsView()), "[ ] Show host names") {
 		t.Error("the popup should show the switch off")
@@ -419,4 +382,13 @@ func TestOptionsTabs(t *testing.T) {
 	if box := stripANSI(m.optionsView()); strings.Contains(box, "Colour rows") || !strings.Contains(box, "Keep in memory") {
 		t.Errorf("only the Memory tab's rows should show:\n%s", box)
 	}
+}
+
+// defaultList returns a focused packet list with columns cols, set up with
+// the default settings from config/default.jsonc.
+func defaultList(cols []widget.Column) widget.List {
+	l := widget.List{Focused: true}
+	l.SetColumns(cols)
+	l.ApplyConfig(config.Default())
+	return l
 }

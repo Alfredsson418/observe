@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Alfredsson418/observe/internal/analyze"
+	"github.com/Alfredsson418/observe/internal/packet"
 	tea "github.com/charmbracelet/bubbletea"
-
-	"github.com/Alfredsson418/observe/internal/capture"
 )
 
 // conversationView returns a packet view sized width×30 holding one TCP
@@ -23,7 +23,7 @@ func conversationView(t *testing.T, width int) Model {
 
 // conversationViewWith is conversationView with more packets, which more
 // (if not nil) sends on the capture channel before they are all taken in.
-func conversationViewWith(t *testing.T, width int, more func(ch chan capture.Packet)) Model {
+func conversationViewWith(t *testing.T, width int, more func(ch chan packet.Packet)) Model {
 	t.Helper()
 	m, ch := stoppable(t, 0, func() tea.Model { return NewSetup(testDevices, nil, nil) })
 	m = send(m, tea.WindowSizeMsg{Width: width, Height: 30})
@@ -39,13 +39,13 @@ func conversationViewWith(t *testing.T, width int, more func(ch chan capture.Pac
 	}
 	tcp(false, "SYN,ACK", 60, "", 0)
 	tcp(true, "PSH,ACK", 1000, "", time.Second)
-	tcp(false, "PSH,ACK", 1000, capture.ProblemRetransmission, 2*time.Second)
+	tcp(false, "PSH,ACK", 1000, analyze.ProblemRetransmission, 2*time.Second)
 	tcp(true, "FIN,ACK", 60, "", 3*time.Second)
 	tcp(false, "FIN,ACK", 60, "", 3500*time.Millisecond)
 	udp := makePacket(t, 6, true)
 	udp.Src, udp.Dst, udp.Proto, udp.Time = "10.0.0.1:50000", "10.0.0.2:53", "DNS", base
 	ch <- udp
-	ch <- capture.Packet{No: 7, Proto: "ARP", Time: base, Length: 42}
+	ch <- packet.Packet{No: 7, Proto: "ARP", Time: base, Length: 42}
 	if more != nil {
 		more(ch)
 	}
@@ -66,7 +66,7 @@ func TestConversationView(t *testing.T) {
 	}
 	s := m.convs[m.convKeys[0]]
 	if s.a != "10.0.0.1:50000" || s.b != "10.0.0.2:443" || s.aBytes != 1060 || s.bBytes != 1120 ||
-		s.packets != 5 || s.problems != 1 || s.state() != "closed" || s.rowClass() != capture.ClassTCPProblem {
+		s.packets != 5 || s.problems != 1 || s.state() != "closed" || s.rowClass() != packet.ClassTCPProblem {
 		t.Fatalf("TCP connection totals: %+v, state %s", *s, s.state())
 	}
 	if u := m.convs[m.convKeys[1]]; u.transport != "UDP" || u.state() != "–" {

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/Alfredsson418/observe/internal/ui/style"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -60,5 +61,5 @@ func titleLine(line, commit string, width int) string {
 	}
 	line = ansi.Truncate(line, room, "")
 	pad := room - ansi.StringWidth(line)
-	return line + strings.Repeat(" ", pad+1) + dim.Render(commit)
+	return line + strings.Repeat(" ", pad+1) + style.Dim.Render(commit)
 }

@@ -21,19 +21,32 @@ change done.
 
 ```
 main.go                     no args → setup screen; otherwise flags pick the source
-internal/capture/
-  capture.go                Source: open live/file capture, read loop, device listing, DefaultIndex
-  decode.go                 summarize() fills list columns; Details()/Hex() for the detail pane
-  globals.go                fixed values: snapshot lengths, read timeout, services path
+internal/packet/            what one packet is; imports nothing of ours (but packettest)
+  packet.go                 Packet: the list columns, process, names, problem, raw bytes
+  decode.go                 Class, classify; Summarize fills list columns; Details()/Hex() for the detail pane
+  dns.go                    DNSInfo (Packet.DNS), NewDNSInfo; Millis
+  tls.go                    ServerName: the SNI in a TLS Client Hello
+  addr.go                   Addrs: a decoded packet's IP addresses
   services.go               PortNames: port → name from overrides, then /etc/services
+  globals.go                DefaultSnaplen, MaxSnaplen, ServicesPath
+  packettest/               test helpers: Build, Decode, Sample, Tagged, Names (only tests import it)
+internal/filter/
+  filter.go                 Filter: matched against held packets (nil matches all); Kernel/Userspace split it
+  expr.go                   filter syntax: BPF plus "process NAME", "pid N" and "problem [WORDS]"
+internal/analyze/           follows the traffic in order; each tracker is owned by one Run
+  hosts.go                  HostTable: names IPs from DNS answers and TLS SNI
+  tcp.go                    TCPTracker: TCP problems into Packet.Problem, ACK round trips into Packet.RTT
+  dns.go                    DNSTracker: times DNS answers against their queries
+  globals.go                how much the trackers remember; outOfOrderTime
+internal/pcapfile/
   save.go                   Save: packets to a new file (never overwrites); .pcap/.cap classic, else pcapng
+  pcapng.go                 ngWriter: streaming pcapng with process comments; ReadProcesses reads them back
   cache.go                  Cache: pcapng file written in the background (disk_cache); SaveTo, Remove
-  hosts.go                  hostTable: names IPs from DNS answers and TLS SNI (serverName)
-  pcapng.go                 ngWriter: streaming pcapng with process comments; readProcesses reads them back
-  filter.go                 DisplayFilter: a filter matched against held packets (nil matches all)
-  expr.go                   filter syntax: BPF plus "process NAME", "pid N" and "problem [WORDS]"; kernel() splits off plain BPF
-  tcpcheck.go               tcpTracker: TCP problems into Packet.Problem, ACK round trips into Packet.RTT
-  dnstime.go                DNSInfo (Packet.DNS); dnsTracker times DNS answers against their queries
+  globals.go                the disk cache's folder, queue and buffer
+internal/capture/
+  capture.go                Source: open live/file capture, the read loop (Run), process tagging
+  devices.go                Devices, DefaultDevice, DefaultIndex
+  globals.go                read timeout
 internal/procs/
   procs.go                  Watcher: polls lsof, maps local ports to processes (Table)
   globals.go                RefreshInterval
@@ -42,24 +55,31 @@ internal/config/
   config.go                 Config: Load (merges the file over the defaults), Validate, Save, Path
   jsonc.go                  comments/trailing commas (strip) and in-place updates (patch) for Save
 internal/ui/
-  globals.go                fixed values: packet limits and timing, the UI's colours and styles
+  globals.go                fixed values: packet limits and timing, limits of the views of totals
   source.go                 Source: the interface the packet view needs from a capture
   model.go                  packet view: state, Start/New, Update, key handling, taking in packets
   view.go                   packet view drawing: title, list, detail pane, status and help lines
   leave.go                  quitting, going back, the save prompt and unsaved-packets question
   memory.go                 max_packets (trim, stepMaxPackets) and the disk cache (start/stop, saving from it)
   filter.go                 the display filter typed with /
-  packetlist.go             the scrolling packet list, with rows coloured by capture.Class
   procview.go               the Processes tab: traffic per program, enter filters to it
   convview.go               the Conversations tab: traffic per TCP/UDP connection, enter filters to it
   dnsview.go                the DNS tab: names looked up, addresses, answer times; enter filters to them
-  tables.go                 the tabs (tabs, switchTab, tabBar) and what the views of totals share: fitTable, tableList, tableKey
+  tables.go                 the tabs (tabs, switchTab, tabBar) and what the views of totals share: totals, tableList, tableKey
   columns.go                the packet list's columns: columnInfo, the user's choice and order, widths, cells
   mouse.go                  scrollWheel: the mouse wheel as arrow keys
   version.go                buildCommit (from the binary's build info) and titleLine, which puts it top right
-  options.go                the analysis options popup (o) and overlay() for drawing it on top
+  options.go                the analysis options popup (o)
   prefs.go                  Prefs (settings + file path, shared by pointer); saves popup changes
   setup.go                  setup screen: pick interface + filter, then hands over to the packet view
+  style/style.go            the UI's own colours and the text styles every screen shares
+  widget/                   pieces that know no screen:
+    list.go                 List: the scrolling list, rows coloured by Colours; Reshow
+    colours.go              Colours (embedded in List): class colours, palette, rules; ClassInfo, ApplyConfig, ToConfig, RowStyle
+    table.go                TableColumn, FitTable (drops columns on narrow screens), Pick
+    help.go                 HelpItem, FitHelp: a help line fitted to the width
+    overlay.go              Overlay (a popup over the screen), ScrollLines
+    globals.go              header lines, minFlexWidth
 ```
 
 There are two entry points and both must keep working: running with no
@@ -68,28 +88,38 @@ start a capture through `ui.Start`, and both choose the default interface with
 `capture.DefaultIndex`. Both load the settings with `loadPrefs` in `main.go`
 and pass the same `*ui.Prefs` to `Start` and `NewSetup`.
 
-Packages depend one way only: `main` → `ui` → `capture` and `config`, and
-`main` → `procs`; `config` and `procs` import nothing of ours, and `capture`
-must not import `ui`, `config` or `procs` (tests aside). `capture` gets
+Packages depend one way only. `packet` is at the bottom and imports
+nothing of ours; `filter`, `analyze` and `pcapfile` import only `packet`;
+`capture` imports those four. `ui/style` imports nothing of ours,
+`ui/widget` imports `style`, `packet` and `config`, and `ui` imports
+those and `capture`, `filter` and `pcapfile` (`analyze` only in tests).
+`main` imports `ui`, `capture`, `packet`, `config` and `procs`. `config`
+and `procs` import nothing of ours, and the capture side (`packet` up to
+`capture`) never imports `ui`, `config` or `procs`; tests aside: a
+package's external tests (`package x_test`) may import packages above it,
+as `pcapfile`'s tests read files back with `capture.OpenFile`, and
+`packettest` uses `config` for the default port names. `capture` gets
 processes through its `ProcessFinder` interface, which `*procs.Watcher`
 satisfies; `main` starts the one watcher and passes it in
-`capture.Options`. The UI gets packets as `capture.Packet` values and
+`capture.Options`. The UI gets packets as `packet.Packet` values and
 reaches the capture only through the `ui.Source` interface, which
 `*capture.Source` satisfies; how a capture is opened stays in `main`
 (`liveOpener`, `ui.Opener`). Keep it that way: no package-level state that
-`main` has to set up. Pass values in instead, as `capture.PortNames` is
+`main` has to set up. Pass values in instead, as `packet.PortNames` is
 passed to `capture.Open`. Define an interface where it is used, and only
 for a real seam (a second implementation or a test fake), not for every
-type. Fixed values (limits, timeouts, paths, the UI's own colours and
-styles) go in that package's `globals.go`, not next to the code that uses
-them; values users may want to change go in the config file instead. Keep
+type. Fixed values (limits, timeouts, paths) go in that package's
+`globals.go`, and the UI's own colours and styles in `ui/style`, not next
+to the code that uses them; values users may want to change go in the
+config file instead. Keep
 each file to one topic; a new part of the packet view gets its
-own file, like `filter.go` or `leave.go`.
+own file, like `filter.go` or `leave.go`, and a piece of the UI that knows
+no screen goes in `ui/widget`.
 
 ## How data flows
 
-1. `Source.Run` runs in its own goroutine, reads packets, calls `summarize`, and
-   sends `capture.Packet` values on a buffered channel. It closes the channel
+1. `Source.Run` runs in its own goroutine, reads packets, calls
+   `packet.Summarize`, and sends `packet.Packet` values on a buffered channel. It closes the channel
    when it stops.
 2. The UI never blocks on that channel. A `tickMsg` every 100 ms drains up to
    `maxPerTick` packets and appends them in one batch. Keep it that way: sending
@@ -106,9 +136,10 @@ own file, like `filter.go` or `leave.go`.
    (`finish`, `ctrl+c`, `c`) must call `stopCache` so the file is deleted. `Packet.Data` keeps the raw bytes,
    so `Details()` and `Hex()` decode on demand, only for the selected packet.
 5. `Run` also tags each packet with its process (live: `ProcessFinder`; file:
-   the pcapng comments `readProcesses` found, by packet index in the file),
-   its host names (`hostTable.observe`), its TCP problem and round trip
-   (`tcpTracker.check`) and its DNS answer time (`dnsTracker.check`). They
+   the pcapng comments `pcapfile.ReadProcesses` found, by packet index in
+   the file), its host names (`analyze.HostTable.Observe`), its TCP problem
+   and round trip (`TCPTracker.Check`) and its DNS answer time
+   (`DNSTracker.Check`). They
    run before the userspace filter, so packets it
    drops still teach names and keep connections whole. File processes are
    matched by index, so when a file has them the whole filter runs in
@@ -119,9 +150,9 @@ own file, like `filter.go` or `leave.go`.
    `packets`, so `c` must clear their totals too. With a display filter set,
    `totals` counts only matching packets and `everything` counts all;
    `applyFilter` calls `retally` to swap or recount them, so any other code
-   that changes `m.filter` must go through `applyFilter`. Their columns come from `fitTable`, which
+   that changes `m.filter` must go through `applyFilter`. Their columns come from `widget.FitTable`, which
    drops low-priority columns on narrow screens: build each row's cells in
-   the full column order and pass them through `pick`. Keys they share
+   the full column order and pass them through `widget.Pick`. Keys they share
    (←/→ to switch tabs, esc, q, b, s) go through `tableKey`. A new tab
    needs a mode, an entry in `tabs` and `tabNames`, a case in `switchTab`,
    `refreshTables`, `View` and `bottomLine`, and a test in its own
@@ -152,7 +183,7 @@ own file, like `filter.go` or `leave.go`.
   the status-bar counters use. Never derive TCP/UDP from `Proto`.
 - **Port names:** come from `/etc/services` (uppercased; the first entry per
   port/protocol wins). To rename a port, add it to `port_names` in
-  `internal/config/default.jsonc`; main builds a `capture.PortNames` from it
+  `internal/config/default.jsonc`; main builds a `packet.PortNames` from it
   and passes it to every capture it opens.
   Don't add hard-coded port tables anywhere else.
 - **Settings and defaults:** default values live in
@@ -165,31 +196,32 @@ own file, like `filter.go` or `leave.go`.
   `config.Config`, its default and a comment in `default.jsonc`, a check in `Validate` if a
   user could get it wrong, a test in `config_test.go`, and a row in the
   README settings table. Settings the options popup changes are copied back
-  by `packetList.toConfig` and saved when the popup closes (`storeSettings`);
+  by `widget.Colours.ToConfig` and saved when the popup closes (`storeSettings`);
   keep `sameSettings` in step so unchanged settings aren't rewritten.
-  `config` must not import `ui` or `capture`; the UI passes `KnownIDs()`
+  `config` must not import `ui`, `capture` or `packet`; the UI passes `KnownIDs()`
   (class and column ids) in.
-- **New protocols:** add a case to `summarize` (list columns) and to
-  `layerFields` (detail pane) in `decode.go`, plus a test in `decode_test.go`.
+- **New protocols:** add a case to `Summarize` (list columns) and to
+  `layerFields` (detail pane) in `packet/decode.go`, plus a test in
+  `packet/decode_test.go`.
 - **New columns:** add an entry to `columnInfo` in `columns.go` (and bump
   `numColumns`) and a case in `cell`, a line for its id in the `columns`
   comment in `default.jsonc`, the id in the README settings table, and a check
   in `columns_test.go`. The list only ever shows `m.visible`; build rows with
   `makeRow` so cells and columns stay in step.
-- **Colours:** `capture.Class` says what kind of traffic a packet is
-  (`classify` in `decode.go`); its colour comes from the settings
-  (`packetList.applyConfig`). Keep colours out of the capture package. A new
-  `Class` needs an entry in `classInfo` (its settings id and its name in the
+- **Colours:** `packet.Class` says what kind of traffic a packet is
+  (`classify` in `packet/decode.go`); its colour comes from the settings
+  (`widget.Colours.ApplyConfig`). Keep colours out of the capture side. A new
+  `Class` needs an entry in `widget.ClassInfo` (its settings id and its name in the
   options popup), an entry under `classes` in `default.jsonc` with light and
   dark hex shades and a line in the comment above it (`TestEveryClassHasAStyle` fails otherwise), the id in the
   README settings table, and a line in the README colour table. Don't put ANSI codes in
-  cell text: `packetList` cuts cells to width before colouring, and escape
-  codes would break the cutting. Go through `packetList.rowStyle` to colour a
+  cell text: `widget.List` cuts cells to width before colouring, and escape
+  codes would break the cutting. Go through `Colours.RowStyle` to colour a
   row: it applies, in order, the colours switch, the user's port rules (first
   match wins; a rule matches a port or, by name, the packet's `Proto`) and
   then the class colour with its on/off switch. Rows carry their packet's
-  ports and Proto for this, so `appendPackets` must fill `row.ports` and
-  `row.proto`.
+  ports and Proto for this, so `appendPackets` must fill `Row.Ports` and
+  `Row.Proto`.
 - **Options popup:** settings that change how packets are analysed or shown
   belong in the options popup (`options.go`): add a row constant, put it on a
   tab (`optionTab`, `tabRows`; a new tab also needs an entry in
@@ -197,8 +229,8 @@ own file, like `filter.go` or `leave.go`.
   in that tab's case of `optionsBody`, give it help in `optionsHelpFor`, and
   test it in `options_test.go` (reach it with `toRow`, which switches tabs).
   The box is as wide as its widest tab, so switching tabs never resizes it. Changes apply at once. The popup is drawn over the
-  screen by `overlay`, so it must never change the screen's height, and it is
-  kept at most `height-2` lines tall (scrolling its body via `scrollLines`) so
+  screen by `widget.Overlay`, so it must never change the screen's height, and it is
+  kept at most `height-2` lines tall (scrolling its body via `widget.ScrollLines`) so
   the bottom line with the way out stays visible. Rows after the class
   toggles move as colour rules are added: use `firstRuleRow`, `ruleAt` and
   `addRuleRow`, not fixed numbers. Rows with a text field (the filter and
@@ -214,7 +246,7 @@ own file, like `filter.go` or `leave.go`.
 - **New keys:** handle them in that screen's `handleKey`, add them to its
   `helpLine()`, the README key table, and `model_test.go` or `setup_test.go`.
 - **The way out must always be visible.** The packet view's help line is
-  fitted to the screen width by `fitHelp`, which drops low-priority hints. Give
+  fitted to the screen width by `widget.FitHelp`, which drops low-priority hints. Give
   the ways out (`q`, `b`) priority 0 so they are never dropped, and give a new
   key a priority that reflects how much users need it. Notices that replace
   the help line must also be short and name the way out with the same words
@@ -235,8 +267,11 @@ own file, like `filter.go` or `leave.go`.
 
 - Decoder tests build packets with `gopacket.SerializeLayers`. No capture or
   root access needed.
-- Capture tests name ports with `testNames(services)`, never the machine's
-  `/etc/services`, so results don't depend on the machine.
+- Tests outside `packet` build packets with `packettest` (`Build`,
+  `Decode`, `Sample`, `Tagged`) and name ports with
+  `packettest.Names(services)`, never the machine's `/etc/services`, so
+  results don't depend on the machine. `packet`'s own internal tests use
+  `testNames`, since `packettest` imports `packet`.
 - UI tests use `fakeSource` (`source_test.go`) instead of opening a pcap, and
   `fakeOpener` for the setup screen. A real file is only needed to check a
   saved capture can be read back.

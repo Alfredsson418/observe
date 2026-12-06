@@ -6,16 +6,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Alfredsson418/observe/internal/packet"
+	"github.com/Alfredsson418/observe/internal/ui/widget"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
-
-	"github.com/Alfredsson418/observe/internal/capture"
 )
 
 // makePacket returns packet number no as a real Ethernet frame: a UDP packet
 // to port 53 when udp is true, otherwise a TCP packet to port 443.
-func makePacket(t *testing.T, no int, udp bool) capture.Packet {
+func makePacket(t *testing.T, no int, udp bool) packet.Packet {
 	t.Helper()
 	eth := &layers.Ethernet{
 		SrcMAC: net.HardwareAddr{2, 0, 0, 0, 0, 1}, DstMAC: net.HardwareAddr{2, 0, 0, 0, 0, 2},
@@ -44,14 +44,14 @@ func makePacket(t *testing.T, no int, udp bool) capture.Packet {
 	if udp {
 		proto, dst = "UDP", 53
 	}
-	return capture.Packet{No: no, Time: time.Unix(0, 0), Length: len(data), Data: data,
+	return packet.Packet{No: no, Time: time.Unix(0, 0), Length: len(data), Data: data,
 		LinkType: layers.LinkTypeEthernet, Proto: proto, Transport: proto, SrcPort: 50000, DstPort: dst}
 }
 
 // filterable returns a packet view, sized 120x30, backed by an Ethernet file
 // source, holding n packets numbered from 1 where odd numbers are UDP and
 // even numbers TCP. Feed more packets with ch.
-func filterable(t *testing.T, n int) (Model, chan capture.Packet) {
+func filterable(t *testing.T, n int) (Model, chan packet.Packet) {
 	t.Helper()
 	m, ch := stoppable(t, 0, nil)
 	for i := 1; i <= n; i++ {
@@ -164,8 +164,8 @@ func TestDisplayFilterSurvivesTrim(t *testing.T) {
 	m, _ := filterable(t, 0)
 	m = setFilter(t, m, "udp")
 
-	template := []capture.Packet{makePacket(t, 0, true), makePacket(t, 0, false)}
-	batch := make([]capture.Packet, m.maxPackets+11)
+	template := []packet.Packet{makePacket(t, 0, true), makePacket(t, 0, false)}
+	batch := make([]packet.Packet, m.maxPackets+11)
 	for i := range batch {
 		batch[i] = template[i%2]
 		batch[i].No = i + 1
@@ -185,7 +185,7 @@ func TestDisplayFilterSurvivesTrim(t *testing.T) {
 		t.Fatalf("shown=%d rows=%d, want %d", len(m.shown), len(m.shownRows), udp)
 	}
 	for j, i := range m.shown {
-		if m.packets[i].Transport != "UDP" || m.shownRows[j].cells[0] != m.rows[i].cells[0] {
+		if m.packets[i].Transport != "UDP" || m.shownRows[j].Cells[0] != m.rows[i].Cells[0] {
 			t.Fatalf("shown[%d]=%d points at the wrong packet", j, i)
 		}
 	}
@@ -197,7 +197,7 @@ func TestDisplayFilterSurvivesTrim(t *testing.T) {
 func TestProcesses(t *testing.T) {
 	src := newFakeSource("en0", "")
 	src.procs = true
-	ch := make(chan capture.Packet, 10)
+	ch := make(chan packet.Packet, 10)
 	m := send(New(src, ch, nil), tea.WindowSizeMsg{Width: 140, Height: 30})
 	for i, name := range []string{"Google Chrome Helper", "curl", ""} {
 		p := makePacket(t, i+1, false)
@@ -218,13 +218,13 @@ func TestProcesses(t *testing.T) {
 	}
 
 	l := defaultList(nil)
-	l.rules = []colourRule{{process: "chrome", colour: 4}}
-	style, ok := l.rowStyle(m.rows[0])
-	if !ok || style.GetForeground() != l.palette[4].style.GetForeground() {
+	l.Rules = []widget.Rule{{Process: "chrome", Colour: 4}}
+	st, ok := l.RowStyle(m.rows[0])
+	if !ok || st.GetForeground() != l.Palette[4].Style.GetForeground() {
 		t.Fatal("a process rule should colour that process's rows")
 	}
-	other, _ := l.rowStyle(m.rows[1])
-	if want, _ := l.classStyle(m.rows[1].class); other.GetForeground() != want.GetForeground() {
+	other, _ := l.RowStyle(m.rows[1])
+	if want, _ := l.ClassStyle(m.rows[1].Class); other.GetForeground() != want.GetForeground() {
 		t.Fatal("other processes keep their class colour")
 	}
 

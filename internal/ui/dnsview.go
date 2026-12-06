@@ -15,9 +15,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Alfredsson418/observe/internal/packet"
+	"github.com/Alfredsson418/observe/internal/ui/widget"
 	tea "github.com/charmbracelet/bubbletea"
-
-	"github.com/Alfredsson418/observe/internal/capture"
 )
 
 // nameStat is what the capture saw of one DNS name and record type.
@@ -38,7 +38,7 @@ type nameStat struct {
 // countName adds packet p to its DNS name's totals, if p is DNS (not
 // mDNS) with a question, starting a new name (and forgetting the least
 // recently seen beyond maxNames) when needed. It returns nothing.
-func (t *totals) countName(p capture.Packet) {
+func (t *totals) countName(p packet.Packet) {
 	d := p.DNS
 	if d == nil || d.Name == "" || p.SrcPort == 5353 || p.DstPort == 5353 {
 		return
@@ -115,13 +115,13 @@ func (s *nameStat) answerText() string {
 // nameColumns lists the DNS view's columns, Process only if processes is
 // true: the name and addresses share what the others leave, and the less
 // telling columns make way on narrow screens.
-func nameColumns(processes bool) []tableColumn {
-	cols := []tableColumn{{"Name", 0, 0}, {"Type", 6, 3}, {"Addresses", 0, 0}, {"Result", 9, 0},
-		{"Answer time", 11, 0}, {"Average", 9, 3}, {"Queries", 8, 2}, {"Conns", 6, 2}}
+func nameColumns(processes bool) []widget.TableColumn {
+	cols := []widget.TableColumn{{Title: "Name", Width: 0, Priority: 0}, {Title: "Type", Width: 6, Priority: 3}, {Title: "Addresses", Width: 0, Priority: 0}, {Title: "Result", Width: 9, Priority: 0},
+		{Title: "Answer time", Width: 11, Priority: 0}, {Title: "Average", Width: 9, Priority: 3}, {Title: "Queries", Width: 8, Priority: 2}, {Title: "Conns", Width: 6, Priority: 2}}
 	if processes {
-		cols = append(cols, tableColumn{"Process", 14, 3})
+		cols = append(cols, widget.TableColumn{Title: "Process", Width: 14, Priority: 3})
 	}
-	return append(cols, tableColumn{"Server", 16, 4})
+	return append(cols, widget.TableColumn{Title: "Server", Width: 16, Priority: 4})
 }
 
 // refreshNames rebuilds the DNS view's rows from the totals, most recently
@@ -150,8 +150,8 @@ func (m *Model) refreshNames() {
 		selected = m.nameKeys[i]
 	}
 	processes := m.src.HasProcesses()
-	keep, cols := fitTable(nameColumns(processes), m.width)
-	rows := make([]row, len(stats))
+	keep, cols := widget.FitTable(nameColumns(processes), m.width)
+	rows := make([]widget.Row, len(stats))
 	m.nameKeys = make([]string, len(stats))
 	cursor := 0
 	for i, s := range stats {
@@ -169,11 +169,11 @@ func (m *Model) refreshNames() {
 			cells = append(cells, s.process)
 		}
 		cells = append(cells, s.server)
-		class := capture.ClassDNS
+		class := packet.ClassDNS
 		if r := s.result(); r != "ok" && r != "no data" {
-			class = capture.ClassICMPError
+			class = packet.ClassICMPError
 		}
-		rows[i] = row{cells: pick(cells, keep), class: class, ports: [2]uint16{53, 53}, proto: "DNS", process: s.process}
+		rows[i] = widget.Row{Cells: widget.Pick(cells, keep), Class: class, Ports: [2]uint16{53, 53}, Proto: "DNS", Process: s.process}
 		m.nameKeys[i] = s.key
 		if s.key == selected {
 			cursor = i

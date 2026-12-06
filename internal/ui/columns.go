@@ -10,7 +10,8 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/Alfredsson418/observe/internal/capture"
+	"github.com/Alfredsson418/observe/internal/packet"
+	"github.com/Alfredsson418/observe/internal/ui/widget"
 )
 
 // numColumns is how many columns the packet list can show.
@@ -115,7 +116,7 @@ func visibleColumns(choices []columnChoice, processes bool) []int {
 // 20. With an Info column, Source and Destination get a quarter each of
 // what's left, between 12 and 40, and Info the rest, at least 10; without
 // one, they share what's left, between 12 and 60 each.
-func listColumns(cols []int, width int) []column {
+func listColumns(cols []int, width int) []widget.Column {
 	rest, addrs, info := width-2*len(cols), 0, false // one cell of padding either side
 	process := clamp(width/8, 10, 20)
 	for _, i := range cols {
@@ -134,7 +135,7 @@ func listColumns(cols []int, width int) []column {
 	if info {
 		addr = clamp(rest/4, 12, 40)
 	}
-	out := make([]column, len(cols))
+	out := make([]widget.Column, len(cols))
 	for n, i := range cols {
 		w := columnInfo[i].width
 		switch columnInfo[i].id {
@@ -145,7 +146,7 @@ func listColumns(cols []int, width int) []column {
 		case "info":
 			w = max(rest-addrs*addr, 10)
 		}
-		out[n] = column{columnInfo[i].title, w}
+		out[n] = widget.Column{Title: columnInfo[i].title, Width: w}
 	}
 	return out
 }
@@ -153,7 +154,7 @@ func listColumns(cols []int, width int) []column {
 // cell returns the text column col (an index into columnInfo) shows for
 // packet p: addresses are src and dst as the list shows them (with host
 // names or not), and the time counts from start.
-func cell(col int, p capture.Packet, src, dst string, start time.Time) string {
+func cell(col int, p packet.Packet, src, dst string, start time.Time) string {
 	switch columnInfo[col].id {
 	case "no":
 		return strconv.Itoa(p.No)

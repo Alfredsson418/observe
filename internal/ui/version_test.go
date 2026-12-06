@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Alfredsson418/observe/internal/ui/style"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -27,7 +28,7 @@ func TestShortCommit(t *testing.T) {
 // title is cut to make room, and that the commit gives way on narrow
 // screens and when unknown.
 func TestTitleLine(t *testing.T) {
-	title := titleStyle.Render("observe") + " " + strings.Repeat("x", 100)
+	title := style.Title.Render("observe") + " " + strings.Repeat("x", 100)
 	for _, width := range []int{60, 80, 200} {
 		got := titleLine(title, "100dbb4", width)
 		if w := ansi.StringWidth(got); w != width || !strings.HasSuffix(stripANSI(got), " 100dbb4") {

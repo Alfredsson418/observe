@@ -9,9 +9,9 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/Alfredsson418/observe/internal/pcapfile"
+	"github.com/Alfredsson418/observe/internal/ui/style"
 	tea "github.com/charmbracelet/bubbletea"
-
-	"github.com/Alfredsson418/observe/internal/capture"
 )
 
 // trim drops the oldest held packets beyond m.maxPackets, with their rows
@@ -101,7 +101,7 @@ func (m *Model) startCache() {
 	if !m.diskCache || m.cache != nil {
 		return
 	}
-	c, err := capture.NewCache(m.prefs.CacheDir)
+	c, err := pcapfile.NewCache(m.prefs.CacheDir)
 	if err != nil {
 		m.diskCache = false
 		m.options.memErr = err.Error()
@@ -138,7 +138,7 @@ func (m Model) saveCount() int {
 // saveCacheCmd returns a command that saves everything in cache to a new
 // file at path and reports the outcome as a savedMsg carrying received,
 // the Model's received count when the save started.
-func saveCacheCmd(path string, cache *capture.Cache, received int) tea.Cmd {
+func saveCacheCmd(path string, cache *pcapfile.Cache, received int) tea.Cmd {
 	return func() tea.Msg {
 		n, err := cache.SaveTo(path)
 		return savedMsg{path: path, n: n, received: received, err: err}
@@ -153,7 +153,7 @@ func (m Model) cacheStatus() string {
 		return ""
 	}
 	if err := m.cache.Err(); err != nil {
-		return bad.Render(err.Error())
+		return style.Bad.Render(err.Error())
 	}
-	return dim.Render(fmt.Sprintf("disk %d · %s", m.cache.Count(), humanBytes(int(m.cache.Size()))))
+	return style.Dim.Render(fmt.Sprintf("disk %d · %s", m.cache.Count(), humanBytes(int(m.cache.Size()))))
 }

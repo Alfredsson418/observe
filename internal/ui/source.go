@@ -4,6 +4,7 @@ import (
 	"github.com/google/gopacket/layers"
 
 	"github.com/Alfredsson418/observe/internal/capture"
+	"github.com/Alfredsson418/observe/internal/packet"
 )
 
 // Source is what the packet view needs from a capture: something that
@@ -13,7 +14,7 @@ import (
 type Source interface {
 	// Run sends packets to out until the source ends or Stop is called,
 	// then closes out. The UI calls it in its own goroutine.
-	Run(out chan<- capture.Packet)
+	Run(out chan<- packet.Packet)
 	// Stop asks Run to finish. It must be safe to call more than once.
 	Stop()
 	// Err returns why Run stopped early, or nil; it is read after out is

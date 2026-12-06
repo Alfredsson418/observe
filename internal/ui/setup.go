@@ -9,6 +9,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 
 	"github.com/Alfredsson418/observe/internal/capture"
+	"github.com/Alfredsson418/observe/internal/ui/style"
 )
 
 // Opener opens a capture on the interface named iface with the BPF filter
@@ -182,11 +183,11 @@ func (s Setup) errView() string {
 	if s.err == "" {
 		return ""
 	}
-	style := bad
+	box := style.Bad
 	if s.width > 4 {
-		style = style.Width(s.width - 2)
+		box = box.Width(s.width - 2)
 	}
-	return style.Render(s.err)
+	return box.Render(s.err)
 }
 
 // scroll moves offset so the highlighted device is on screen. It returns
@@ -212,11 +213,11 @@ func (s Setup) View() string {
 	if len(s.devices) > 0 {
 		pos = fmt.Sprintf(" (%d/%d)", s.cursor+1, len(s.devices))
 	}
-	title := titleStyle.Render("observe") + " " + dim.Render("choose an interface to capture on"+pos)
+	title := style.Title.Render("observe") + " " + style.Dim.Render("choose an interface to capture on"+pos)
 	b.WriteString(titleLine(title, buildCommit(), s.width) + "\n\n")
 
 	if len(s.devices) == 0 {
-		b.WriteString(bad.Render("  no capture interfaces found") + "\n")
+		b.WriteString(style.Bad.Render("  no capture interfaces found") + "\n")
 	}
 	nameWidth := 0
 	for _, d := range s.devices {
@@ -239,27 +240,27 @@ func (s Setup) View() string {
 		line := row.Render(fmt.Sprintf("%-*s  %s", nameWidth, d.Name, about))
 		switch {
 		case i == s.cursor && !s.editing:
-			b.WriteString("▸ " + selectedRow.Render(line))
+			b.WriteString("▸ " + style.SelectedRow.Render(line))
 		case i == s.cursor:
 			b.WriteString("▸ " + line)
 		case len(d.Addresses) == 0:
-			b.WriteString("  " + dim.Render(line))
+			b.WriteString("  " + style.Dim.Render(line))
 		default:
 			b.WriteString("  " + line)
 		}
 		b.WriteString("\n")
 	}
 
-	label := dim.Render("Filter ")
+	label := style.Dim.Render("Filter ")
 	if s.editing {
-		label = live.Render("Filter ")
+		label = style.Live.Render("Filter ")
 	}
 	b.WriteString("\n" + label + s.filter.View() + "\n\n")
 
 	if s.err != "" {
 		b.WriteString(s.errView() + "\n\n")
 	}
-	b.WriteString(dim.Render(s.helpLine()))
+	b.WriteString(style.Dim.Render(s.helpLine()))
 	return b.String()
 }
 

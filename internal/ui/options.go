@@ -9,15 +9,16 @@ import (
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
-	"github.com/charmbracelet/x/ansi"
 
 	"github.com/Alfredsson418/observe/internal/config"
+	"github.com/Alfredsson418/observe/internal/ui/style"
+	"github.com/Alfredsson418/observe/internal/ui/widget"
 )
 
 // Rows of the options popup, top to bottom: the filter field, the host
 // names switch, one row per column of the packet list, the memory limit,
 // the disk cache switch, the colours switch,
-// one toggle per entry in classInfo, one row per colour rule, and finally
+// one toggle per entry in widget.ClassInfo, one row per colour rule, and finally
 // the row for adding a rule. Rows after the classes move as rules are
 // added, so use firstRuleRow and addRuleRow for them.
 const (
@@ -70,7 +71,7 @@ func (m Model) tabRows(tab int) (first, last int) {
 }
 
 // optionsState is the options popup's own state; the settings it changes
-// live in the Model (filter) and its packetList (colours and colour rules).
+// live in the Model (filter) and its packet list (colours and colour rules).
 type optionsState struct {
 	cursor     int             // highlighted row, see optFilter
 	field      textinput.Model // the display filter being edited
@@ -100,16 +101,16 @@ func newOptionsState() optionsState {
 }
 
 // firstRuleRow returns the popup row of the first colour rule.
-func firstRuleRow() int { return optFirstClass + len(classInfo) }
+func firstRuleRow() int { return optFirstClass + len(widget.ClassInfo) }
 
 // addRuleRow returns the popup row for adding a rule, the last row.
-func (m Model) addRuleRow() int { return firstRuleRow() + len(m.list.rules) }
+func (m Model) addRuleRow() int { return firstRuleRow() + len(m.list.Rules) }
 
 // ruleAt returns the index into m.list.rules of popup row, and false if row
 // is not a colour rule row.
 func (m Model) ruleAt(row int) (int, bool) {
 	i := row - firstRuleRow()
-	return i, i >= 0 && i < len(m.list.rules)
+	return i, i >= 0 && i < len(m.list.Rules)
 }
 
 // openOptions opens the options popup on the filter row, with the field
@@ -186,8 +187,8 @@ func (m Model) handleOptionsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.toggleOption(m.options.cursor)
 	case "a", "n":
 		if m.options.cursor >= optColours && m.options.cursor < firstRuleRow() {
-			for _, c := range classInfo {
-				m.list.off[c.class] = msg.String() == "n"
+			for _, c := range widget.ClassInfo {
+				m.list.Off[c.Class] = msg.String() == "n"
 			}
 		}
 	case "left", "h", "right", "l":
@@ -285,10 +286,10 @@ func (m *Model) toggleOption(row int) {
 		m.hostnames = !m.hostnames
 		m.rebuildRows()
 	case row == optColours:
-		m.list.plain = !m.list.plain
+		m.list.Plain = !m.list.Plain
 	case row >= optFirstClass && row < firstRuleRow():
-		c := classInfo[row-optFirstClass].class
-		m.list.off[c] = !m.list.off[c]
+		c := widget.ClassInfo[row-optFirstClass].Class
+		m.list.Off[c] = !m.list.Off[c]
 	}
 }
 
@@ -301,45 +302,45 @@ func (m *Model) toggleOption(row int) {
 // already has a rule, it records why instead. It returns nothing.
 func (m *Model) addRule() {
 	text := strings.TrimSpace(m.options.ruleField.Value())
-	var r colourRule
+	var r widget.Rule
 	if port, err := strconv.Atoi(text); err == nil {
 		if port < 1 || port > 65535 {
 			m.options.ruleErr = fmt.Sprintf("%d is not a port: use 1 to 65535", port)
 			return
 		}
-		r.port = uint16(port)
+		r.Port = uint16(port)
 	} else if prefix, name, ok := strings.Cut(text, ":"); ok && strings.EqualFold(prefix, "proto") {
-		r.protocol = strings.TrimSpace(name)
-		if !config.ProtocolPattern.MatchString(r.protocol) {
-			m.options.ruleErr = fmt.Sprintf("%q is not a protocol name, e.g. proto:SSH", r.protocol)
+		r.Protocol = strings.TrimSpace(name)
+		if !config.ProtocolPattern.MatchString(r.Protocol) {
+			m.options.ruleErr = fmt.Sprintf("%q is not a protocol name, e.g. proto:SSH", r.Protocol)
 			return
 		}
 	} else {
-		r.process = text
+		r.Process = text
 	}
 	switch {
 	case text == "":
 		m.options.ruleErr = "type a port, a process or proto:NAME first"
 		return
-	case slices.ContainsFunc(m.list.rules, func(o colourRule) bool { return strings.EqualFold(o.String(), r.String()) }):
+	case slices.ContainsFunc(m.list.Rules, func(o widget.Rule) bool { return strings.EqualFold(o.String(), r.String()) }):
 		m.options.ruleErr = r.String() + " already has a colour"
 		return
-	case len(m.list.palette) == 0:
+	case len(m.list.Palette) == 0:
 		m.options.ruleErr = "no colours to use: add some to palette in the config file"
 		return
 	}
 
-	r.colour = len(m.list.rules) % len(m.list.palette)
-	for i := range m.list.palette {
-		if !slices.ContainsFunc(m.list.rules, func(o colourRule) bool { return o.colour == i }) {
-			r.colour = i
+	r.Colour = len(m.list.Rules) % len(m.list.Palette)
+	for i := range m.list.Palette {
+		if !slices.ContainsFunc(m.list.Rules, func(o widget.Rule) bool { return o.Colour == i }) {
+			r.Colour = i
 			break
 		}
 	}
-	m.list.rules = append(m.list.rules, r)
+	m.list.Rules = append(m.list.Rules, r)
 	m.options.ruleField.SetValue("")
 	m.options.ruleErr = ""
-	m.options.ruleStatus = fmt.Sprintf("%s is now %s", r, m.list.palette[r.colour].name)
+	m.options.ruleStatus = fmt.Sprintf("%s is now %s", r, m.list.Palette[r.Colour].Name)
 	m.options.cursor = m.addRuleRow()
 }
 
@@ -348,11 +349,11 @@ func (m *Model) addRule() {
 // is highlighted. It returns nothing.
 func (m *Model) cycleRuleColour(delta int) {
 	i, ok := m.ruleAt(m.options.cursor)
-	n := len(m.list.palette)
+	n := len(m.list.Palette)
 	if !ok || n == 0 {
 		return
 	}
-	m.list.rules[i].colour = ((m.list.rules[i].colour+delta)%n + n) % n
+	m.list.Rules[i].Colour = ((m.list.Rules[i].Colour+delta)%n + n) % n
 }
 
 // removeRule deletes the highlighted colour rule. The highlight stays at
@@ -364,9 +365,9 @@ func (m Model) removeRule() (tea.Model, tea.Cmd) {
 	if !ok {
 		return m, nil
 	}
-	gone := m.list.rules[i]
+	gone := m.list.Rules[i]
 	// Copy: the old slice may be shared with an earlier copy of the model.
-	m.list.rules = slices.Delete(slices.Clone(m.list.rules), i, i+1)
+	m.list.Rules = slices.Delete(slices.Clone(m.list.Rules), i, i+1)
 	m.options.ruleErr, m.options.ruleStatus = "", gone.String()+" removed"
 	return m.focusOptionRow()
 }
@@ -412,23 +413,23 @@ func (m Model) optionsView() string {
 	var bar strings.Builder
 	for t, name := range optTabNames {
 		if t == tab {
-			bar.WriteString(tabActive.Render("[" + name + "]"))
+			bar.WriteString(style.TabActive.Render("[" + name + "]"))
 		} else {
-			bar.WriteString(tabIdle.Render(name))
+			bar.WriteString(style.TabIdle.Render(name))
 		}
 	}
-	bar.WriteString(dim.Render("  tab next"))
-	header := []string{popupTitle.Render("Analysis options"), "", bar.String(), ""}
-	footer := []string{"", dim.Render(m.optionsHelp())}
+	bar.WriteString(style.Dim.Render("  tab next"))
+	header := []string{style.PopupTitle.Render("Analysis options"), "", bar.String(), ""}
+	footer := []string{"", style.Dim.Render(m.optionsHelp())}
 	if m.height > 0 {
 		// Leave the screen's first and last line uncovered (the box is
 		// centred, so it must be at most height-2 tall): the bottom line says
 		// how to close the popup. The border takes 2 more lines. Keep at
 		// least 3 body rows even on tiny screens.
 		room := max(m.height-2-2-len(header)-len(footer), 3)
-		body = scrollLines(body, cursorLine, room)
+		body = widget.ScrollLines(body, cursorLine, room)
 	}
-	box := popupBox
+	box := style.PopupBox
 	if m.width == 0 || width+4 <= m.width { // padding and border: 2 cells each
 		box = box.Width(width + 2)
 	}
@@ -448,18 +449,18 @@ func (m Model) optionsBody(tab int) ([]string, int) {
 	add := func(row int, text string) {
 		mark := "  "
 		if row == m.options.cursor {
-			mark, cursorLine = popupCursor.Render("▸ "), len(body)
+			mark, cursorLine = style.PopupCursor.Render("▸ "), len(body)
 		}
 		body = append(body, mark+text)
 	}
 	note := func(err, status, idle string) {
 		switch {
 		case err != "":
-			body = append(body, "  "+bad.Render("✗ "+err))
+			body = append(body, "  "+style.Bad.Render("✗ "+err))
 		case status != "":
-			body = append(body, "  "+live.Render(status))
+			body = append(body, "  "+style.Live.Render(status))
 		default:
-			body = append(body, "  "+dim.Render(idle))
+			body = append(body, "  "+style.Dim.Render(idle))
 		}
 	}
 	check := func(on bool) string {
@@ -471,25 +472,25 @@ func (m Model) optionsBody(tab int) ([]string, int) {
 
 	switch tab {
 	case optTabFilter:
-		body = append(body, popupHeader.Render("Display filter")+dim.Render("  hides rows, keeps packets; the tabs follow it"))
+		body = append(body, style.PopupHeader.Render("Display filter")+style.Dim.Render("  hides rows, keeps packets; the tabs follow it"))
 		add(optFilter, m.options.field.View())
 		note(m.options.err, m.options.status, "enter to apply")
 
 	case optTabDisplay:
-		add(optHostnames, check(m.hostnames)+"Show host names"+dim.Render("  from DNS and TLS, instead of addresses"))
-		body = append(body, "", popupHeader.Render("Columns")+dim.Render("  left to right"))
+		add(optHostnames, check(m.hostnames)+"Show host names"+style.Dim.Render("  from DNS and TLS, instead of addresses"))
+		body = append(body, "", style.PopupHeader.Render("Columns")+style.Dim.Render("  left to right"))
 		for i, c := range m.columns {
 			info := columnInfo[c.col]
 			text := check(c.on) + info.name
 			if info.id == "process" && !m.src.HasProcesses() {
-				text += dim.Render("  (not in this capture)")
+				text += style.Dim.Render("  (not in this capture)")
 			}
 			add(optFirstColumn+i, text)
 		}
 
 	case optTabMemory:
-		add(optMaxPackets, fmt.Sprintf("Keep in memory: %s packets", thousands(m.maxPackets))+dim.Render("  ←/→ change; older ones are dropped"))
-		add(optDiskCache, check(m.diskCache)+"Write packets to a disk cache"+dim.Render("  keeps them all; w saves them all"))
+		add(optMaxPackets, fmt.Sprintf("Keep in memory: %s packets", thousands(m.maxPackets))+style.Dim.Render("  ←/→ change; older ones are dropped"))
+		add(optDiskCache, check(m.diskCache)+"Write packets to a disk cache"+style.Dim.Render("  keeps them all; w saves them all"))
 		idle := fmt.Sprintf("holding %d packets", len(m.packets))
 		if m.cache != nil {
 			idle += " · cache " + m.cache.Path()
@@ -497,19 +498,19 @@ func (m Model) optionsBody(tab int) ([]string, int) {
 		note(m.options.memErr, m.options.memStatus, idle)
 
 	case optTabColours:
-		add(optColours, check(!m.list.plain)+"Colour rows")
-		for i, c := range classInfo {
-			name := dim.Render(c.name)
-			if style, ok := m.list.classStyle(c.class); ok {
-				name = style.Render(c.name)
+		add(optColours, check(!m.list.Plain)+"Colour rows")
+		for i, c := range widget.ClassInfo {
+			name := style.Dim.Render(c.Name)
+			if st, ok := m.list.ClassStyle(c.Class); ok {
+				name = st.Render(c.Name)
 			}
-			add(optFirstClass+i, "  "+check(!m.list.off[c.class])+name)
+			add(optFirstClass+i, "  "+check(!m.list.Off[c.Class])+name)
 		}
-		body = append(body, "", popupHeader.Render("Port, process & protocol colours")+dim.Render("  beat the colours above"))
-		for i, r := range m.list.rules {
-			swatch := m.list.palette[r.colour].name
-			if !m.list.plain {
-				swatch = m.list.palette[r.colour].style.Render(swatch)
+		body = append(body, "", style.PopupHeader.Render("Port, process & protocol colours")+style.Dim.Render("  beat the colours above"))
+		for i, r := range m.list.Rules {
+			swatch := m.list.Palette[r.Colour].Name
+			if !m.list.Plain {
+				swatch = m.list.Palette[r.Colour].Style.Render(swatch)
 			}
 			add(firstRuleRow()+i, fmt.Sprintf("  %-22s %s", r, swatch))
 		}
@@ -544,51 +545,4 @@ func (m Model) optionsHelpFor(row int) string {
 		return "←/→ colour · d remove · ↑/↓ move · tab next tab · esc close"
 	}
 	return "space toggle · a all · n none · ↑/↓ move · tab next tab · esc close"
-}
-
-// scrollLines returns at most room of lines, a window chosen to keep line
-// cursor in view (roughly centred). When lines are cut off above or below,
-// the first or last line of the window becomes a dim "more" marker. All of
-// lines is returned when it fits.
-func scrollLines(lines []string, cursor, room int) []string {
-	if len(lines) <= room {
-		return lines
-	}
-	start := max(min(cursor-room/2, len(lines)-room), 0)
-	window := slices.Clone(lines[start : start+room])
-	if start > 0 {
-		window[0] = dim.Render(fmt.Sprintf("  ↑ %d more", start+1))
-	}
-	if end := start + room; end < len(lines) {
-		window[room-1] = dim.Render(fmt.Sprintf("  ↓ %d more", len(lines)-end+1))
-	}
-	return window
-}
-
-// overlay draws box, a block of lines, centred on top of screen, a block of
-// lines width cells wide, and returns the result. Screen lines the box
-// doesn't cover are unchanged; where it does, the line is cut around it
-// without breaking colour codes. A box taller or wider than the screen is
-// cut to fit.
-func overlay(screen, box string, width int) string {
-	lines := strings.Split(screen, "\n")
-	boxLines := strings.Split(box, "\n")
-	boxWidth := min(lipgloss.Width(box), width)
-	top := max((len(lines)-len(boxLines))/2, 0)
-	left := max((width-boxWidth)/2, 0)
-	const reset = "\x1b[0m" // stop colours on one side bleeding into the other
-	for i, bl := range boxLines {
-		y := top + i
-		if y >= len(lines) {
-			break
-		}
-		bg := lines[y]
-		if w := ansi.StringWidth(bg); w < width {
-			bg += strings.Repeat(" ", width-w) // so the box lands at the same column on every line
-		}
-		lines[y] = ansi.Truncate(bg, left, "") + reset +
-			ansi.Truncate(bl, boxWidth, "") + reset +
-			ansi.TruncateLeft(bg, left+boxWidth, "")
-	}
-	return strings.Join(lines, "\n")
 }

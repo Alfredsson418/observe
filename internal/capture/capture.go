@@ -1,5 +1,7 @@
-// Package capture reads packets from a live interface with libpcap and turns
-// them into compact summaries the UI can display.
+// Package capture reads packets from a live interface or a file with
+// libpcap, summarizes them (package packet), adds what following the
+// traffic tells (package analyze) and the process each belongs to, and
+// keeps those that pass the capture filter (package filter).
 package capture
 
 import (
@@ -9,40 +11,15 @@ import (
 	"net"
 	"runtime"
 	"strings"
-	"time"
 
+	"github.com/Alfredsson418/observe/internal/analyze"
+	"github.com/Alfredsson418/observe/internal/filter"
+	"github.com/Alfredsson418/observe/internal/packet"
+	"github.com/Alfredsson418/observe/internal/pcapfile"
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
 	"github.com/google/gopacket/pcap"
 )
-
-// Packet is one captured frame plus the summary fields shown in the list.
-type Packet struct {
-	No         int
-	Time       time.Time
-	Length     int // length on the wire
-	Src        string
-	Dst        string
-	Proto      string        // most specific protocol name, e.g. "DNS" or "SSH"
-	Transport  string        // "TCP", "UDP", or "" for neither
-	SrcPort    uint16        // TCP/UDP source port; 0 for other packets
-	DstPort    uint16        // TCP/UDP destination port; 0 for other packets
-	Process    string        // name of the local process that sent or receives it; "" if unknown
-	PID        int           // that process's id; 0 if unknown
-	Sent       bool          // true if Process sent the packet, false if it receives it
-	SrcHost    string        // name learned for the source address (DNS, TLS); "" if none
-	DstHost    string        // name learned for the destination address; "" if none
-	ServerName string        // server name a TLS Client Hello asks for; "" otherwise
-	TTL        uint8         // IPv4 TTL or IPv6 hop limit; 0 if not IP
-	Flags      string        // TCP flags, e.g. "SYN,ACK"; "" if not TCP
-	Problem    string        // TCP problem found, e.g. "Retransmission" (see tcpcheck.go); "" if none
-	RTT        time.Duration // TCP: time since the data this packet acknowledges was seen; 0 if none
-	DNS        *DNSInfo      // DNS: what it asks and answers; nil for other packets
-	Class      Class         // what kind of traffic this is, for colouring
-	Info       string
-	Data       []byte // captured bytes (may be shorter than Length)
-	LinkType   layers.LinkType
-}
 
 // ProcessFinder finds the process on this machine at either end of a TCP
 // or UDP packet: the sender if src is local, otherwise the receiver; sent
@@ -54,9 +31,9 @@ type ProcessFinder interface {
 
 // Options are the settings for opening a capture. The zero value works.
 type Options struct {
-	Snaplen   int           // live captures: most bytes kept per packet; 0 means DefaultSnaplen
-	Names     *PortNames    // names ports in the Proto column; nil names none
-	Processes ProcessFinder // tags packets with their process; nil tags none
+	Snaplen   int               // live captures: most bytes kept per packet; 0 means packet.DefaultSnaplen
+	Names     *packet.PortNames // names ports in the Proto column; nil names none
+	Processes ProcessFinder     // tags packets with their process; nil tags none
 }
 
 // Source is an open capture on one interface, or a pcap file being read.
@@ -64,13 +41,13 @@ type Source struct {
 	name   string // interface name, or file path when file is set
 	filter string
 	file   bool
-	names  *PortNames
+	names  *packet.PortNames
 	procs  ProcessFinder
-	keep   *DisplayFilter   // the part of the filter the kernel can't apply; nil keeps all
-	hosts  *hostTable       // names learned from the traffic, for SrcHost and DstHost
-	tcp    *tcpTracker      // follows TCP connections to find problems
-	dns    *dnsTracker      // matches DNS answers to queries to time them
-	stored map[int]procInfo // a file's packet processes, by packet number from 0; nil if none
+	keep   *filter.Filter            // the part of the filter the kernel can't apply; nil keeps all
+	hosts  *analyze.HostTable        // names learned from the traffic, for SrcHost and DstHost
+	tcp    *analyze.TCPTracker       // follows TCP connections to find problems
+	dns    *analyze.DNSTracker       // matches DNS answers to queries to time them
+	stored map[int]pcapfile.ProcInfo // a file's packet processes, by packet number from 0; nil if none
 
 	handle *pcap.Handle
 	link   layers.LinkType
@@ -108,8 +85,8 @@ func OpenFile(path, filter string, opt Options) (*Source, error) {
 		return nil, fmt.Errorf("open %s: %w", path, err)
 	}
 	// A damaged comment section only costs the processes, not the file.
-	stored, _ := readProcesses(path)
-	s := &Source{name: path, filter: filter, file: true, names: opt.Names, procs: opt.Processes, stored: stored, hosts: newHostTable(), tcp: newTCPTracker(), dns: newDNSTracker(), handle: h, link: h.LinkType(), done: make(chan struct{})}
+	stored, _ := pcapfile.ReadProcesses(path)
+	s := &Source{name: path, filter: filter, file: true, names: opt.Names, procs: opt.Processes, stored: stored, hosts: analyze.NewHostTable(), tcp: analyze.NewTCPTracker(), dns: analyze.NewDNSTracker(), handle: h, link: h.LinkType(), done: make(chan struct{})}
 	if err := s.setFilter(filter); err != nil {
 		h.Close()
 		return nil, err
@@ -126,7 +103,7 @@ func OpenFile(path, filter string, opt Options) (*Source, error) {
 func Open(iface, filter string, opt Options) (*Source, error) {
 	snaplen := opt.Snaplen
 	if snaplen <= 0 {
-		snaplen = DefaultSnaplen
+		snaplen = packet.DefaultSnaplen
 	}
 	h, err := pcap.OpenLive(iface, int32(snaplen), true, readTimeout)
 	if err != nil {
@@ -140,7 +117,7 @@ func Open(iface, filter string, opt Options) (*Source, error) {
 		}
 		return nil, errors.New(msg)
 	}
-	s := &Source{name: iface, filter: filter, names: opt.Names, procs: opt.Processes, hosts: newHostTable(), tcp: newTCPTracker(), dns: newDNSTracker(), handle: h, link: h.LinkType(), done: make(chan struct{})}
+	s := &Source{name: iface, filter: filter, names: opt.Names, procs: opt.Processes, hosts: analyze.NewHostTable(), tcp: analyze.NewTCPTracker(), dns: analyze.NewDNSTracker(), handle: h, link: h.LinkType(), done: make(chan struct{})}
 	if err := s.setFilter(filter); err != nil {
 		h.Close()
 		return nil, err
@@ -148,14 +125,14 @@ func Open(iface, filter string, opt Options) (*Source, error) {
 	return s, nil
 }
 
-// setFilter applies the capture filter filter ("" for none). Plain BPF goes
+// setFilter applies the capture filter expr ("" for none). Plain BPF goes
 // to the kernel as it is. A filter with process, pid or problem terms is
 // checked by Run on each packet, after the kernel has dropped what the filter's plain
 // BPF parts rule out. It returns an error, for showing to the user, if the
 // filter doesn't compile, or filters by process when s can't tell
 // processes.
-func (s *Source) setFilter(filter string) error {
-	f, err := NewDisplayFilter(filter, s.link)
+func (s *Source) setFilter(expr string) error {
+	f, err := filter.New(expr, s.link)
 	if err != nil || f == nil {
 		return err
 	}
@@ -168,15 +145,15 @@ func (s *Source) setFilter(filter string) error {
 	if f.NeedsProcesses() && !s.HasProcesses() {
 		return errors.New("can't filter by process here: only live captures and files saved with processes know them")
 	}
-	kernel := filter
-	if f.root.userspace() {
-		s.keep, kernel = f, f.root.kernel()
+	kernel := expr
+	if f.Userspace() {
+		s.keep, kernel = f, f.Kernel()
 	}
 	if kernel == "" {
 		return nil
 	}
 	if err := s.handle.SetBPFFilter(kernel); err != nil {
-		return fmt.Errorf("invalid filter %q: %w", filter, err)
+		return fmt.Errorf("invalid filter %q: %w", expr, err)
 	}
 	return nil
 }
@@ -185,7 +162,7 @@ func (s *Source) setFilter(filter string) error {
 // Stop is called, the file ends, or reading fails, so call it in its own
 // goroutine. When it returns it closes out and the pcap handle; if reading
 // failed, Err reports why. It returns nothing.
-func (s *Source) Run(out chan<- Packet) {
+func (s *Source) Run(out chan<- packet.Packet) {
 	defer close(out)
 	defer s.handle.Close()
 
@@ -211,23 +188,23 @@ func (s *Source) Run(out chan<- Packet) {
 			return
 		}
 
-		p := Packet{
+		p := packet.Packet{
 			Time:     ci.Timestamp,
 			Length:   ci.Length,
 			Data:     data,
 			LinkType: link,
 		}
 		pkt := gopacket.NewPacket(data, link, gopacket.Default)
-		summarize(&p, pkt, s.names)
+		packet.Summarize(&p, pkt, s.names)
 		if info, ok := s.stored[read]; ok {
-			p.Process, p.PID, p.Sent = info.name, info.pid, info.sent
+			p.Process, p.PID, p.Sent = info.Name, info.PID, info.Sent
 		} else {
 			tagProcess(&p, pkt, s.procs)
 		}
 		read++
-		s.hosts.observe(&p, pkt) // also from packets the filter drops
-		s.tcp.check(&p, pkt)     // likewise, to follow whole connections
-		s.dns.check(&p)          // and to see every query
+		s.hosts.Observe(&p, pkt) // also from packets the filter drops
+		s.tcp.Check(&p, pkt)     // likewise, to follow whole connections
+		s.dns.Check(&p)          // and to see every query
 		if !s.keep.Match(p) {
 			continue
 		}
@@ -245,11 +222,11 @@ func (s *Source) Run(out chan<- Packet) {
 // tagProcess sets p's Process, PID and Sent from the local process at either end
 // of pkt, the decoded form of p, as procs finds it. It does nothing if procs
 // is nil or p is not TCP or UDP over IP.
-func tagProcess(p *Packet, pkt gopacket.Packet, procs ProcessFinder) {
+func tagProcess(p *packet.Packet, pkt gopacket.Packet, procs ProcessFinder) {
 	if procs == nil || p.Transport == "" {
 		return
 	}
-	src, dst := addrs(pkt)
+	src, dst := packet.Addrs(pkt)
 	if src == nil {
 		return
 	}
@@ -270,82 +247,3 @@ func (s *Source) Stop() {
 // normally (Stop was called or the file ended). The result is only reliable
 // after the channel passed to Run has been closed.
 func (s *Source) Err() error { return s.err }
-
-// Device is a capturable interface.
-type Device struct {
-	Name        string
-	Description string
-	Addresses   []string
-	Loopback    bool
-}
-
-// Devices returns every interface libpcap can capture on, with its addresses
-// and whether it is a loopback interface. It returns an error if libpcap
-// can't list the interfaces.
-func Devices() ([]Device, error) {
-	ifs, err := pcap.FindAllDevs()
-	if err != nil {
-		return nil, err
-	}
-	devs := make([]Device, 0, len(ifs))
-	for _, i := range ifs {
-		d := Device{Name: i.Name, Description: i.Description}
-		for _, a := range i.Addresses {
-			d.Addresses = append(d.Addresses, a.IP.String())
-			if a.IP.IsLoopback() {
-				d.Loopback = true
-			}
-		}
-		if strings.HasPrefix(i.Name, "lo") {
-			d.Loopback = true
-		}
-		devs = append(devs, d)
-	}
-	return devs, nil
-}
-
-// DefaultDevice returns the name of the interface most likely to carry real
-// traffic, as chosen by DefaultIndex. It returns an error if libpcap can't
-// list interfaces or there are none.
-func DefaultDevice() (string, error) {
-	devs, err := Devices()
-	if err != nil {
-		return "", err
-	}
-	if len(devs) == 0 {
-		return "", errors.New("no capture devices found")
-	}
-	return devs[DefaultIndex(devs)].Name, nil
-}
-
-// DefaultIndex returns the index in devs of the device most likely to carry
-// real traffic: the first one with a routable IPv4 address (not loopback,
-// link-local or unspecified), then the first with any routable address, then
-// 0. It returns -1 if devs is empty.
-func DefaultIndex(devs []Device) int {
-	if len(devs) == 0 {
-		return -1
-	}
-	fallback := -1
-	for i, d := range devs {
-		for _, s := range d.Addresses {
-			ip := net.ParseIP(s)
-			if ip == nil || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsUnspecified() {
-				continue
-			}
-			if ip.To4() != nil {
-				return i
-			}
-			if fallback < 0 {
-				fallback = i
-			}
-		}
-	}
-	return max(fallback, 0)
-}
-
-// hostPort formats ip and port as an address, "1.2.3.4:80" for IPv4 or
-// "[::1]:80" for IPv6. If ip is nil, the host part is "<nil>".
-func hostPort(ip net.IP, port uint16) string {
-	return net.JoinHostPort(ip.String(), fmt.Sprint(port))
-}

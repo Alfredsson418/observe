@@ -11,9 +11,9 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/Alfredsson418/observe/internal/packet"
+	"github.com/Alfredsson418/observe/internal/ui/widget"
 	tea "github.com/charmbracelet/bubbletea"
-
-	"github.com/Alfredsson418/observe/internal/capture"
 )
 
 // noProcess is the name the process view gives packets without a process.
@@ -36,7 +36,7 @@ type procStat struct {
 }
 
 // add counts packet p, which belongs to s.
-func (s *procStat) add(p capture.Packet) {
+func (s *procStat) add(p packet.Packet) {
 	s.packets++
 	s.bytes += p.Length
 	if p.Process != "" {
@@ -105,7 +105,7 @@ func (s *procStat) spark(now int64) string {
 
 // countProcess adds packet p to the per-program totals. It returns
 // nothing.
-func (t *totals) countProcess(p capture.Packet) {
+func (t *totals) countProcess(p packet.Packet) {
 	name := p.Process
 	if name == "" {
 		name = noProcess
@@ -138,9 +138,9 @@ func (m *Model) advanceClock() bool {
 // procColumns lists the process view's columns: the name takes what the
 // others leave; the counts, then the activity graph, make way on narrow
 // screens.
-var procColumns = []tableColumn{
-	{"Process", 0, 0}, {"PID", 12, 3}, {"Packets", 9, 3}, {"Sent", 10, 2},
-	{"Received", 10, 2}, {"Rate", 10, 0}, {"Last minute", sparkCells, 1},
+var procColumns = []widget.TableColumn{
+	{Title: "Process", Width: 0, Priority: 0}, {Title: "PID", Width: 12, Priority: 3}, {Title: "Packets", Width: 9, Priority: 3}, {Title: "Sent", Width: 10, Priority: 2},
+	{Title: "Received", Width: 10, Priority: 2}, {Title: "Rate", Width: 10, Priority: 0}, {Title: "Last minute", Width: sparkCells, Priority: 1},
 }
 
 // refreshProcesses rebuilds the process view's rows from the totals,
@@ -160,8 +160,8 @@ func (m *Model) refreshProcesses() {
 	if i := m.procList.Cursor(); i >= 0 && i < len(m.procNames) {
 		selected = m.procNames[i]
 	}
-	keep, cols := fitTable(procColumns, m.width)
-	rows := make([]row, len(stats))
+	keep, cols := widget.FitTable(procColumns, m.width)
+	rows := make([]widget.Row, len(stats))
 	m.procNames = make([]string, len(stats))
 	cursor := 0
 	for i, s := range stats {
@@ -170,12 +170,12 @@ func (m *Model) refreshProcesses() {
 			pid = pidText(s.pids)
 			sent, received = humanBytes(s.sent), humanBytes(s.received)
 		}
-		rows[i] = row{cells: pick([]string{
+		rows[i] = widget.Row{Cells: widget.Pick([]string{
 			s.name, pid, strconv.Itoa(s.packets), sent, received, humanBytes(s.rate(m.procsNow)) + "/s",
 			s.spark(m.procsNow),
 		}, keep)}
 		if s.name != noProcess {
-			rows[i].process = s.name // for process colour rules
+			rows[i].Process = s.name // for process colour rules
 		}
 		m.procNames[i] = s.name
 		if s.name == selected {

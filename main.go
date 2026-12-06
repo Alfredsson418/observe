@@ -13,6 +13,7 @@ import (
 
 	"github.com/Alfredsson418/observe/internal/capture"
 	"github.com/Alfredsson418/observe/internal/config"
+	"github.com/Alfredsson418/observe/internal/packet"
 	"github.com/Alfredsson418/observe/internal/procs"
 	"github.com/Alfredsson418/observe/internal/ui"
 )
@@ -29,7 +30,7 @@ func main() {
 	filter := flag.String("f", "", `capture filter, e.g. "tcp port 443" or "process chrome" (may also be given as trailing arguments)`)
 	file := flag.String("r", "", "read packets from a pcap/pcapng file instead of capturing live")
 	list := flag.Bool("l", false, "list available interfaces and exit")
-	snaplen := flag.Int("s", capture.DefaultSnaplen, "snapshot length: max bytes captured per packet")
+	snaplen := flag.Int("s", packet.DefaultSnaplen, "snapshot length: max bytes captured per packet")
 	configPath := flag.String("config", "", "settings file (default: ~/.config/observe/config.jsonc)")
 	defaults := flag.Bool("defaults", false, "print the default settings and exit")
 	flag.Usage = func() {
@@ -110,8 +111,8 @@ func loadPrefs(path string) *ui.Prefs {
 
 // portNames returns the port names captures use: the port_names setting in
 // prefs, which wins, and the system's services database.
-func portNames(prefs *ui.Prefs) *capture.PortNames {
-	return capture.LoadPortNames(prefs.Config.PortNames, capture.ServicesPath)
+func portNames(prefs *ui.Prefs) *packet.PortNames {
+	return packet.LoadPortNames(prefs.Config.PortNames, packet.ServicesPath)
 }
 
 // watcher is the process watcher every live capture shares, started by
@@ -167,7 +168,7 @@ func runSetup(prefs *ui.Prefs) {
 	if err != nil {
 		fail(err)
 	}
-	run(ui.NewSetup(devs, liveOpener(liveOptions(prefs, capture.DefaultSnaplen)), prefs))
+	run(ui.NewSetup(devs, liveOpener(liveOptions(prefs, packet.DefaultSnaplen)), prefs))
 }
 
 // run shows model m full-screen, with mouse wheel events, until the user

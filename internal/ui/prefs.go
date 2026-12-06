@@ -7,6 +7,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/Alfredsson418/observe/internal/config"
+	"github.com/Alfredsson418/observe/internal/ui/widget"
 )
 
 // Prefs are the user's settings and where they are saved. One Prefs is
@@ -16,14 +17,14 @@ import (
 type Prefs struct {
 	Config config.Config
 	Path   string // the config file to save changes to; "" means don't save
-	// CacheDir is where disk caches go; "" means capture.DefaultCacheDir.
+	// CacheDir is where disk caches go; "" means pcapfile.DefaultCacheDir.
 	CacheDir string
 }
 
 // KnownIDs returns the ids the settings file may use for classes of
 // traffic and for columns, for config.Load to check the file against.
 func KnownIDs() config.Known {
-	return config.Known{Classes: ClassIDs(), Columns: ColumnIDs()}
+	return config.Known{Classes: widget.ClassIDs(), Columns: ColumnIDs()}
 }
 
 // orDefault returns p, or new Prefs holding the default settings and no
@@ -66,7 +67,7 @@ func sameSettings(a, b config.Config) bool {
 // into the shared prefs. If they changed and prefs has a path, it returns a
 // command that saves them; otherwise it returns nil.
 func (m *Model) storeSettings() tea.Cmd {
-	cfg := m.list.toConfig(m.prefs.Config)
+	cfg := m.list.ToConfig(m.prefs.Config)
 	cfg.Hostnames = m.hostnames
 	cfg.Columns = columnSetting(m.columns)
 	cfg.MaxPackets, cfg.DiskCache = m.maxPackets, m.diskCache

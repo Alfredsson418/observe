@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Alfredsson418/observe/internal/packet"
+	"github.com/Alfredsson418/observe/internal/pcapfile"
 	tea "github.com/charmbracelet/bubbletea"
-
-	"github.com/Alfredsson418/observe/internal/capture"
 )
 
 // savedMsg reports the result of saving n packets to path; err is nil on
@@ -136,9 +136,9 @@ func (m Model) handleSaveKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 // saveCmd returns a command that writes packets to a new pcap file at path
 // and reports the outcome as a savedMsg carrying received, the Model's
 // received count when the save started.
-func saveCmd(path string, packets []capture.Packet, received int) tea.Cmd {
+func saveCmd(path string, packets []packet.Packet, received int) tea.Cmd {
 	return func() tea.Msg {
-		err := capture.Save(path, packets)
+		err := pcapfile.Save(path, packets)
 		return savedMsg{path: path, n: len(packets), received: received, err: err}
 	}
 }

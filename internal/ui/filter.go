@@ -7,9 +7,8 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/Alfredsson418/observe/internal/filter"
 	tea "github.com/charmbracelet/bubbletea"
-
-	"github.com/Alfredsson418/observe/internal/capture"
 )
 
 // openFilter opens the display filter field, filled in with the current
@@ -62,8 +61,8 @@ func (m Model) handleFilterKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 // compileFilter compiles the display filter text for this capture. It
 // returns nil for an empty filter, and an error if text doesn't compile or
 // filters by process when the source doesn't know processes.
-func (m Model) compileFilter(text string) (*capture.DisplayFilter, error) {
-	f, err := capture.NewDisplayFilter(text, m.src.LinkType())
+func (m Model) compileFilter(text string) (*filter.Filter, error) {
+	f, err := filter.New(text, m.src.LinkType())
 	if err == nil && f.NeedsProcesses() && !m.src.HasProcesses() {
 		return nil, errors.New("this capture doesn't know processes (only live captures do)")
 	}
@@ -76,7 +75,7 @@ func (m Model) compileFilter(text string) (*capture.DisplayFilter, error) {
 // it was on if that is still shown, or else moves to the next shown packet
 // after it (or the last one). The Processes, Conversations and DNS tabs
 // then count only packets that pass f (see retally). It returns nothing.
-func (m *Model) applyFilter(f *capture.DisplayFilter) {
+func (m *Model) applyFilter(f *filter.Filter) {
 	prev, hadSelection := m.selected()
 	had := m.filter
 	m.filter = f

@@ -13,9 +13,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Alfredsson418/observe/internal/packet"
+	"github.com/Alfredsson418/observe/internal/ui/widget"
 	tea "github.com/charmbracelet/bubbletea"
-
-	"github.com/Alfredsson418/observe/internal/capture"
 )
 
 // convStat is the traffic of one TCP or UDP connection. Side a is the one
@@ -32,14 +32,14 @@ type convStat struct {
 	bPackets         int // packets b sent
 	aBytes, bBytes   int // bytes a sent, bytes b sent
 	first, last      time.Time
-	problems         int           // packets with a TCP problem
-	class            capture.Class // the kind of traffic, for colouring
-	syn, aFin, bFin  bool          // a SYN was seen; each side's FIN
+	problems         int          // packets with a TCP problem
+	class            packet.Class // the kind of traffic, for colouring
+	syn, aFin, bFin  bool         // a SYN was seen; each side's FIN
 	reset            bool
 
 	// Timing: when a sent its SYN and whether b answered it, the time from
 	// that SYN to a's ACK of the answer (0 until seen), and the round-trip
-	// times measured from ACKs (see capture.Packet.RTT), summed and counted.
+	// times measured from ACKs (see packet.Packet.RTT), summed and counted.
 	synAt     time.Time
 	synAcked  bool
 	handshake time.Duration
@@ -49,7 +49,7 @@ type convStat struct {
 
 // convKey returns the key of p's connection, the same both ways, and false
 // if p isn't TCP or UDP.
-func convKey(p capture.Packet) (string, bool) {
+func convKey(p packet.Packet) (string, bool) {
 	if p.Transport == "" {
 		return "", false
 	}
@@ -64,7 +64,7 @@ func convKey(p capture.Packet) (string, bool) {
 // new connection (and forgetting the least recently active one beyond
 // maxConversations) when needed. Packets that aren't TCP or UDP are not
 // counted. It returns nothing.
-func (t *totals) countConversation(p capture.Packet) {
+func (t *totals) countConversation(p packet.Packet) {
 	k, ok := convKey(p)
 	if !ok {
 		return
@@ -120,7 +120,7 @@ func (t *totals) countConversation(p capture.Packet) {
 		s.problems++
 	}
 	switch p.Class {
-	case capture.ClassTCPControl, capture.ClassTCPReset, capture.ClassTCPProblem, capture.ClassMalformed:
+	case packet.ClassTCPControl, packet.ClassTCPReset, packet.ClassTCPProblem, packet.ClassMalformed:
 		// say what went on, not what kind of traffic it is
 	default:
 		s.class = p.Class
@@ -160,12 +160,12 @@ func (s *convStat) state() string {
 
 // rowClass returns the class connection s's row is coloured as: a reset,
 // then TCP problems, win over the kind of traffic.
-func (s *convStat) rowClass() capture.Class {
+func (s *convStat) rowClass() packet.Class {
 	switch {
 	case s.reset:
-		return capture.ClassTCPReset
+		return packet.ClassTCPReset
 	case s.problems > 0:
-		return capture.ClassTCPProblem
+		return packet.ClassTCPProblem
 	}
 	return s.class
 }
@@ -173,14 +173,14 @@ func (s *convStat) rowClass() capture.Class {
 // convColumns lists the conversations view's columns, Process only if
 // processes is true: the two ends share what the others leave, and the
 // less telling columns make way on narrow screens.
-func convColumns(processes bool) []tableColumn {
-	cols := []tableColumn{{"A (started it)", 0, 0}, {"B", 0, 0}, {"Proto", 10, 2}}
+func convColumns(processes bool) []widget.TableColumn {
+	cols := []widget.TableColumn{{Title: "A (started it)", Width: 0, Priority: 0}, {Title: "B", Width: 0, Priority: 0}, {Title: "Proto", Width: 10, Priority: 2}}
 	if processes {
-		cols = append(cols, tableColumn{"Process", 14, 3})
+		cols = append(cols, widget.TableColumn{Title: "Process", Width: 14, Priority: 3})
 	}
-	return append(cols, tableColumn{"Packets", 8, 3}, tableColumn{"A → B", 10, 1}, tableColumn{"B → A", 10, 1},
-		tableColumn{"Duration", 9, 4}, tableColumn{"Handshake", 9, 2}, tableColumn{"RTT", 9, 1},
-		tableColumn{"State", 9, 0}, tableColumn{"Problems", 8, 1})
+	return append(cols, widget.TableColumn{Title: "Packets", Width: 8, Priority: 3}, widget.TableColumn{Title: "A → B", Width: 10, Priority: 1}, widget.TableColumn{Title: "B → A", Width: 10, Priority: 1},
+		widget.TableColumn{Title: "Duration", Width: 9, Priority: 4}, widget.TableColumn{Title: "Handshake", Width: 9, Priority: 2}, widget.TableColumn{Title: "RTT", Width: 9, Priority: 1},
+		widget.TableColumn{Title: "State", Width: 9, Priority: 0}, widget.TableColumn{Title: "Problems", Width: 8, Priority: 1})
 }
 
 // avgRTT returns the average round-trip time measured for s, or 0 if none
@@ -219,8 +219,8 @@ func (m *Model) refreshConversations() {
 		selected = m.convKeys[i]
 	}
 	processes := m.src.HasProcesses()
-	keep, cols := fitTable(convColumns(processes), m.width)
-	rows := make([]row, len(stats))
+	keep, cols := widget.FitTable(convColumns(processes), m.width)
+	rows := make([]widget.Row, len(stats))
 	m.convKeys = make([]string, len(stats))
 	cursor := 0
 	for i, s := range stats {
@@ -238,7 +238,7 @@ func (m *Model) refreshConversations() {
 		}
 		cells = append(cells, strconv.Itoa(s.packets), humanBytes(s.aBytes), humanBytes(s.bBytes),
 			durationText(s.last.Sub(s.first)), msText(s.handshake), msText(s.avgRTT()), s.state(), problems)
-		rows[i] = row{cells: pick(cells, keep), class: s.rowClass(), ports: [2]uint16{s.aPort, s.bPort}, proto: s.proto, process: s.process}
+		rows[i] = widget.Row{Cells: widget.Pick(cells, keep), Class: s.rowClass(), Ports: [2]uint16{s.aPort, s.bPort}, Proto: s.proto, Process: s.process}
 		m.convKeys[i] = s.key
 		if s.key == selected {
 			cursor = i

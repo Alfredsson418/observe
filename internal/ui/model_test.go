@@ -11,14 +11,15 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/Alfredsson418/observe/internal/capture"
+	"github.com/Alfredsson418/observe/internal/packet"
 )
 
 // stoppable returns a packet view fed by the returned channel, holding n
 // packets, sized 120x30, with a fake source behind it. If back is not nil,
 // b returns to the screen it builds.
-func stoppable(t *testing.T, n int, back func() tea.Model) (Model, chan capture.Packet) {
+func stoppable(t *testing.T, n int, back func() tea.Model) (Model, chan packet.Packet) {
 	t.Helper()
-	ch := make(chan capture.Packet, 100)
+	ch := make(chan packet.Packet, 100)
 	m := New(newFakeSource("test0", ""), ch, nil)
 	m.back = back
 	m = send(m, tea.WindowSizeMsg{Width: 120, Height: 30})
@@ -118,21 +119,6 @@ func TestWayOutAlwaysShown(t *testing.T) {
 	}
 	if strings.Contains(lastLine(send(m, key("down"))), "s stop") {
 		t.Error("help should not offer s stop once stopped")
-	}
-}
-
-// TestFitHelp checks that fitHelp drops the least important hints first,
-// keeps the order of the rest, and never drops priority-0 hints.
-func TestFitHelp(t *testing.T) {
-	items := []helpItem{{"q quit", 0}, {"aaa", 2}, {"bbb", 1}, {"ccc", 2}}
-	if got := fitHelp(items, 0); got != "q quit · aaa · bbb · ccc" {
-		t.Errorf("no limit: %q", got)
-	}
-	if got := fitHelp(items, 18); got != "q quit · aaa · bbb" {
-		t.Errorf("width 18: %q", got)
-	}
-	if got := fitHelp(items, 3); got != "q quit" {
-		t.Errorf("width 3: %q", got)
 	}
 }
 
@@ -311,9 +297,9 @@ func send(m Model, msgs ...tea.Msg) Model {
 
 // feed sends n fake TCP packets on ch, numbered from from upwards, with Info
 // set to "pkt-<number>". It returns nothing; ch must have room for them.
-func feed(ch chan capture.Packet, from, n int) {
+func feed(ch chan packet.Packet, from, n int) {
 	for i := from; i < from+n; i++ {
-		ch <- capture.Packet{No: i, Time: time.Unix(0, 0), Length: 60, Src: "a", Dst: "b",
+		ch <- packet.Packet{No: i, Time: time.Unix(0, 0), Length: 60, Src: "a", Dst: "b",
 			Proto: "TCP", Transport: "TCP", Info: fmt.Sprintf("pkt-%d", i), Data: []byte{1, 2, 3}}
 	}
 }
@@ -322,7 +308,7 @@ func feed(ch chan capture.Packet, from, n int) {
 // selecting one, the detail and hex views, pause and resume, clearing, and
 // the capture stopping.
 func TestModelFlow(t *testing.T) {
-	ch := make(chan capture.Packet, 100)
+	ch := make(chan packet.Packet, 100)
 	m := New(newFakeSource("test0", ""), ch, nil)
 	m = send(m, tea.WindowSizeMsg{Width: 120, Height: 30})
 

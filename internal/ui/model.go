@@ -9,8 +9,11 @@ import (
 	"github.com/charmbracelet/bubbles/viewport"
 	tea "github.com/charmbracelet/bubbletea"
 
-	"github.com/Alfredsson418/observe/internal/capture"
 	"github.com/Alfredsson418/observe/internal/config"
+	"github.com/Alfredsson418/observe/internal/filter"
+	"github.com/Alfredsson418/observe/internal/packet"
+	"github.com/Alfredsson418/observe/internal/pcapfile"
+	"github.com/Alfredsson418/observe/internal/ui/widget"
 )
 
 // tickMsg tells Update to pull newly captured packets off the channel.
@@ -35,23 +38,23 @@ const (
 // toggles and the counters. It implements tea.Model.
 type Model struct {
 	src Source
-	in  <-chan capture.Packet
+	in  <-chan packet.Packet
 
-	packets []capture.Packet
-	rows    []row            // one per packet, in the same order
-	pending []capture.Packet // held back while paused
+	packets []packet.Packet
+	rows    []widget.Row    // one per packet, in the same order
+	pending []packet.Packet // held back while paused
 	start   time.Time
 
 	// The display filter hides rows without discarding packets. shown holds
 	// the indexes into packets that pass it, and shownRows their rows, which
 	// is what the list displays. The list cursor indexes shownRows.
-	filter    *capture.DisplayFilter
+	filter    *filter.Filter
 	filterErr string // why the expression being typed doesn't compile
 	options   optionsState
 	shown     []int
-	shownRows []row
+	shownRows []widget.Row
 
-	list   packetList
+	list   widget.List
 	detail viewport.Model
 
 	// The packet list's columns: every column, in the user's order, with
@@ -79,7 +82,7 @@ type Model struct {
 	// far, counting those still being written). cache is nil when off.
 	maxPackets int
 	diskCache  bool
-	cache      *capture.Cache
+	cache      *pcapfile.Cache
 	cacheAdded int
 
 	// The totals the Processes, Conversations and DNS tabs show: of the
@@ -93,7 +96,7 @@ type Model struct {
 	// of the newest packet), its list, and the program on each of the
 	// list's rows.
 	procsNow  int64
-	procList  packetList
+	procList  widget.List
 	procNames []string
 
 	// The clock of the views of totals in a live capture: the wall-clock
@@ -103,12 +106,12 @@ type Model struct {
 
 	// The Conversations tab: its list, and the connection (by convKey) on
 	// each of the list's rows.
-	convList packetList
+	convList widget.List
 	convKeys []string
 
 	// The DNS tab: its list, and the name (with its type) on each of the
 	// list's rows.
-	nameList packetList
+	nameList widget.List
 	nameKeys []string
 
 	back          func() tea.Model // builds the setup screen; nil if unavailable
@@ -131,7 +134,7 @@ type Model struct {
 // and the options popup saves its changes there; nil means the defaults,
 // not saved.
 func Start(src Source, prefs *Prefs, back func() tea.Model) Model {
-	ch := make(chan capture.Packet, packetBuffer)
+	ch := make(chan packet.Packet, packetBuffer)
 	go src.Run(ch)
 	m := New(src, ch, prefs)
 	m.back = back
@@ -142,7 +145,7 @@ func Start(src Source, prefs *Prefs, back func() tea.Model) Model {
 // arrive on in. It does not start the capture; use Start for that, or call
 // go src.Run(in) yourself. The UI calls src.Stop when the user quits. The b
 // key is disabled; Start enables it. prefs is as for Start.
-func New(src Source, in <-chan capture.Packet, prefs *Prefs) Model {
+func New(src Source, in <-chan packet.Packet, prefs *Prefs) Model {
 	ti := textinput.New()
 	ti.Prompt = ""
 	ti.CharLimit = 1024
@@ -151,14 +154,14 @@ func New(src Source, in <-chan capture.Packet, prefs *Prefs) Model {
 		options: newOptionsState(),
 		src:     src,
 		in:      in,
-		list:    packetList{focused: true},
+		list:    widget.List{Focused: true},
 		detail:  viewport.New(0, 0),
 		follow:  true,
 		counts:  map[string]int{},
 		totals:  newTotals(),
 		prefs:   orDefault(prefs),
 	}
-	m.list.applyConfig(m.prefs.Config)
+	m.list.ApplyConfig(m.prefs.Config)
 	m.hostnames = m.prefs.Config.Hostnames
 	m.columns = newColumnChoices(m.prefs.Config.Columns)
 	m.setColumns()
@@ -291,7 +294,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "enter":
 		m.showDetail = !m.showDetail
 		if !m.showDetail {
-			m.focusDetail, m.list.focused = false, true
+			m.focusDetail, m.list.Focused = false, true
 		}
 		m.layout()
 		m.refreshDetail(true)
@@ -299,7 +302,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "tab":
 		if m.showDetail {
 			m.focusDetail = !m.focusDetail
-			m.list.focused = !m.focusDetail
+			m.list.Focused = !m.focusDetail
 		}
 		return m, nil
 	case "x":
@@ -332,7 +335,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "esc":
 		if m.showDetail {
 			m.showDetail, m.focusDetail = false, false
-			m.list.focused = true
+			m.list.Focused = true
 			m.layout()
 			return m, nil
 		}
@@ -391,7 +394,7 @@ func (m *Model) stopCapture() {
 // keeps only the newest m.maxPackets). If the channel has closed, it marks the
 // capture as stopped. It takes no arguments and returns nothing.
 func (m *Model) drain() {
-	var batch []capture.Packet
+	var batch []packet.Packet
 loop:
 	for len(batch) < maxPerTick {
 		select {
@@ -439,7 +442,7 @@ loop:
 // packets beyond m.maxPackets. The cursor jumps to the newest shown packet when
 // following, and otherwise stays on the same packet. An empty batch does
 // nothing. It returns nothing.
-func (m *Model) appendPackets(batch []capture.Packet) {
+func (m *Model) appendPackets(batch []packet.Packet) {
 	if len(batch) == 0 {
 		return
 	}
@@ -472,7 +475,7 @@ func (m *Model) appendPackets(batch []capture.Packet) {
 // makeRow returns the list row for packet p: a cell for each visible
 // column, with names instead of addresses when host names are on and
 // known, and what colours it.
-func (m *Model) makeRow(p capture.Packet) row {
+func (m *Model) makeRow(p packet.Packet) widget.Row {
 	src, dst := p.Src, p.Dst
 	if m.hostnames {
 		src, dst = named(p.Src, p.SrcHost, p.SrcPort), named(p.Dst, p.DstHost, p.DstPort)
@@ -481,7 +484,7 @@ func (m *Model) makeRow(p capture.Packet) row {
 	for i, col := range m.visible {
 		cells[i] = cell(col, p, src, dst, m.start)
 	}
-	return row{class: p.Class, ports: [2]uint16{p.SrcPort, p.DstPort}, proto: p.Proto, process: p.Process, cells: cells}
+	return widget.Row{Class: p.Class, Ports: [2]uint16{p.SrcPort, p.DstPort}, Proto: p.Proto, Process: p.Process, Cells: cells}
 }
 
 // named returns addr, an address column value, with its address replaced
@@ -513,7 +516,7 @@ func (m *Model) rebuildRows() {
 
 // category returns the status-bar counter packet p belongs to: "TCP" or "UDP"
 // from its transport, otherwise "ICMP", "ARP" or "Other".
-func category(p capture.Packet) string {
+func category(p packet.Packet) string {
 	if p.Transport != "" {
 		return p.Transport
 	}
@@ -528,10 +531,10 @@ func category(p capture.Packet) string {
 
 // selected returns the packet under the list cursor and true, or a zero
 // Packet and false if no packet is shown.
-func (m *Model) selected() (capture.Packet, bool) {
+func (m *Model) selected() (packet.Packet, bool) {
 	i := m.list.Cursor()
 	if i < 0 || i >= len(m.shown) {
-		return capture.Packet{}, false
+		return packet.Packet{}, false
 	}
 	return m.packets[m.shown[i]], true
 }

@@ -5,9 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Alfredsson418/observe/internal/packet"
 	tea "github.com/charmbracelet/bubbletea"
-
-	"github.com/Alfredsson418/observe/internal/capture"
 )
 
 // processView returns a packet view of a capture that knows processes,
@@ -18,7 +17,7 @@ func processView(t *testing.T, width int) Model {
 	t.Helper()
 	src := newFakeSource("en0", "")
 	src.procs = true
-	ch := make(chan capture.Packet, 20)
+	ch := make(chan packet.Packet, 20)
 	m := New(src, ch, nil)
 	m.back = func() tea.Model { return NewSetup(testDevices, nil, nil) }
 	m = send(m, tea.WindowSizeMsg{Width: width, Height: 30})
@@ -116,9 +115,9 @@ func TestProcessActivity(t *testing.T) {
 	s := &procStat{pids: map[int]bool{}}
 	base := time.Unix(1_700_000_000, 0)
 	for _, sec := range []int{0, 1, 2, 30} {
-		s.add(capture.Packet{Time: base.Add(time.Duration(sec) * time.Second), Length: 100})
+		s.add(packet.Packet{Time: base.Add(time.Duration(sec) * time.Second), Length: 100})
 	}
-	s.add(capture.Packet{Time: base.Add(59 * time.Second), Length: 800})
+	s.add(packet.Packet{Time: base.Add(59 * time.Second), Length: 800})
 	got := []rune(s.spark(base.Unix() + 59))
 	if len(got) != sparkCells || got[0] != '▃' || got[1] != ' ' || got[10] != '▁' || got[sparkCells-1] != '█' {
 		t.Fatalf("spark %q", string(got))

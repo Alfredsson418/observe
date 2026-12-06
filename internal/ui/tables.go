@@ -8,20 +8,12 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/Alfredsson418/observe/internal/filter"
+	"github.com/Alfredsson418/observe/internal/packet"
+	"github.com/Alfredsson418/observe/internal/ui/style"
+	"github.com/Alfredsson418/observe/internal/ui/widget"
 	tea "github.com/charmbracelet/bubbletea"
-
-	"github.com/Alfredsson418/observe/internal/capture"
 )
-
-// tableColumn is a column of a view of totals: its title, its width in
-// cells (0 for a column that shares the room the others leave, at least
-// minFlexWidth), and how readily it is dropped when the screen is too
-// narrow (higher numbers go first; 0 never goes).
-type tableColumn struct {
-	title    string
-	width    int
-	priority int
-}
 
 // totals are what the Processes, Conversations and DNS tabs count: per
 // program, per connection (by convKey) and per DNS name and type.
@@ -37,7 +29,7 @@ func newTotals() totals {
 }
 
 // count adds packet p to every total. It returns nothing.
-func (t *totals) count(p capture.Packet) {
+func (t *totals) count(p packet.Packet) {
 	t.countProcess(p)
 	t.countConversation(p)
 	t.countName(p)
@@ -48,7 +40,7 @@ func (t *totals) count(p capture.Packet) {
 // the totals of all packets again; with one they are counted afresh from
 // the packets still held (and those held back while paused) that pass it,
 // and from then on as matching packets arrive. It returns nothing.
-func (m *Model) retally(had *capture.DisplayFilter) {
+func (m *Model) retally(had *filter.Filter) {
 	switch {
 	case m.filter == nil && had != nil:
 		m.totals, m.everything = m.everything, totals{}
@@ -59,7 +51,7 @@ func (m *Model) retally(had *capture.DisplayFilter) {
 		m.everything = m.totals
 	}
 	m.totals = newTotals()
-	for _, held := range [][]capture.Packet{m.packets, m.pending} {
+	for _, held := range [][]packet.Packet{m.packets, m.pending} {
 		for _, p := range held {
 			if m.filter.Match(p) {
 				m.totals.count(p)
@@ -68,77 +60,12 @@ func (m *Model) retally(had *capture.DisplayFilter) {
 	}
 }
 
-// fitTable chooses which of cols fit a screen width cells wide, dropping
-// the highest-priority-number columns (the rightmost first among equals)
-// until the flexible ones get at least minFlexWidth each, and sizes them.
-// It returns the indexes in cols of the columns kept, in order, and those
-// columns sized for the list.
-func fitTable(cols []tableColumn, width int) ([]int, []column) {
-	keep := make([]int, len(cols))
-	for i := range keep {
-		keep[i] = i
-	}
-	room := func() (rest, flex int) {
-		rest = width
-		for _, i := range keep {
-			rest -= 2 // one cell of padding either side
-			if cols[i].width == 0 {
-				flex++
-			} else {
-				rest -= cols[i].width
-			}
-		}
-		return rest, flex
-	}
-	for {
-		rest, flex := room()
-		if rest >= flex*minFlexWidth {
-			break
-		}
-		drop := -1
-		for n, i := range keep {
-			if cols[i].priority > 0 && (drop < 0 || cols[i].priority >= cols[keep[drop]].priority) {
-				drop = n
-			}
-		}
-		if drop < 0 {
-			break
-		}
-		keep = slices.Delete(keep, drop, drop+1)
-	}
-	rest, flex := room()
-	out := make([]column, len(keep))
-	for n, i := range keep {
-		w := cols[i].width
-		if w == 0 {
-			w = max(rest/max(flex, 1), minFlexWidth)
-		}
-		out[n] = column{cols[i].title, w}
-	}
-	return keep, out
-}
-
-// pick returns the cells at the indexes keep, in that order.
-func pick(cells []string, keep []int) []string {
-	out := make([]string, len(keep))
-	for n, i := range keep {
-		out[n] = cells[i]
-	}
-	return out
-}
-
 // tableList returns the list for a view of totals that replaces the
 // packet list: the packet list's colours and rules, columns cols, rows rows
 // with row cursor selected, and prev's scroll position, sized to fill the
 // screen between the title and the status line.
-func (m *Model) tableList(prev packetList, cols []column, rows []row, cursor int) packetList {
-	l := m.list
-	l.cols, l.rows, l.focused = cols, nil, true
-	l.cursor, l.offset = prev.cursor, prev.offset
-	l.SetHeight(max(m.height-3, 3))
-	l.SetRows(rows)
-	l.SetCursor(cursor)
-	return l
+func (m *Model) tableList(prev widget.List, cols []widget.Column, rows []widget.Row, cursor int) widget.List {
+	return m.list.Reshow(prev, cols, rows, cursor, max(m.height-3, 3))
 }
 
 // refreshTables rebuilds the view of totals on screen, if one is (see
@@ -208,12 +135,12 @@ func (m Model) tabBar(short bool) string {
 			name = tabNames[t][1]
 		}
 		if t == current {
-			b.WriteString(tabActive.Render("[" + name + "]"))
+			b.WriteString(style.TabActive.Render("[" + name + "]"))
 		} else {
-			b.WriteString(tabIdle.Render(name))
+			b.WriteString(style.TabIdle.Render(name))
 		}
 	}
-	return b.String() + dim.Render("│")
+	return b.String() + style.Dim.Render("│")
 }
 
 // tableKey handles key, a key press in a view of totals, if it is one they
@@ -249,11 +176,11 @@ func (m Model) tableKey(key string) (tea.Model, tea.Cmd, bool) {
 // tableHelp returns the key help of a view of totals, fitted to the width:
 // the ways out, enter's action what, moving, and switching tabs.
 func (m Model) tableHelp(what string) string {
-	items := []helpItem{{"q quit", 0}}
+	items := []widget.HelpItem{{Text: "q quit", Priority: 0}}
 	if m.back != nil {
-		items = append(items, helpItem{"b setup", 0})
+		items = append(items, widget.HelpItem{Text: "b setup", Priority: 0})
 	}
-	items = append(items, helpItem{"esc packets", 0}, helpItem{"←/→ tabs", 1},
-		helpItem{"enter " + what, 1}, helpItem{"↑/↓ select", 2})
-	return fitHelp(items, m.width)
+	items = append(items, widget.HelpItem{Text: "esc packets", Priority: 0}, widget.HelpItem{Text: "←/→ tabs", Priority: 1},
+		widget.HelpItem{Text: "enter " + what, Priority: 1}, widget.HelpItem{Text: "↑/↓ select", Priority: 2})
+	return widget.FitHelp(items, m.width)
 }

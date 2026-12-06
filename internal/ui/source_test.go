@@ -5,10 +5,9 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/Alfredsson418/observe/internal/packet"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/google/gopacket/layers"
-
-	"github.com/Alfredsson418/observe/internal/capture"
 )
 
 // fakeSource is a Source for tests: it produces no packets of its own
@@ -31,7 +30,7 @@ func newFakeSource(name, filter string) *fakeSource {
 }
 
 // Run waits until Stop is called, then closes out.
-func (f *fakeSource) Run(out chan<- capture.Packet) {
+func (f *fakeSource) Run(out chan<- packet.Packet) {
 	<-f.done
 	close(out)
 }
@@ -74,7 +73,7 @@ func fakeOpener(opened *[]*fakeSource) Opener {
 // the capture, and that the title shows what the source says about itself.
 func TestLeavingStopsTheSource(t *testing.T) {
 	src := newFakeSource("en7", "tcp port 22")
-	m := send(New(src, make(chan capture.Packet), nil), tea.WindowSizeMsg{Width: 120, Height: 30})
+	m := send(New(src, make(chan packet.Packet), nil), tea.WindowSizeMsg{Width: 120, Height: 30})
 	if title := m.View(); !containsAll(title, "interface en7", "tcp port 22") {
 		t.Fatalf("title should describe the source:\n%s", title)
 	}
@@ -83,7 +82,7 @@ func TestLeavingStopsTheSource(t *testing.T) {
 	}
 
 	src = newFakeSource("en7", "")
-	m = New(src, make(chan capture.Packet), nil)
+	m = New(src, make(chan packet.Packet), nil)
 	m.back = func() tea.Model { return NewSetup(testDevices, nil, nil) }
 	if next, _ := m.Update(key("b")); src.stops == 0 {
 		t.Fatalf("b should stop the source, got %T with stops=%d", next, src.stops)

@@ -7,15 +7,15 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"github.com/Alfredsson418/observe/internal/capture"
 	"github.com/Alfredsson418/observe/internal/config"
+	"github.com/Alfredsson418/observe/internal/packet"
 )
 
 // withPrefs returns a packet view like stoppable's, holding two packets, but
 // set up with prefs instead of the defaults.
 func withPrefs(t *testing.T, prefs *Prefs) Model {
 	t.Helper()
-	ch := make(chan capture.Packet, 10)
+	ch := make(chan packet.Packet, 10)
 	m := New(newFakeSource("test0", ""), ch, prefs)
 	m = send(m, tea.WindowSizeMsg{Width: 120, Height: 30})
 	feed(ch, 1, 2)
@@ -49,11 +49,11 @@ func TestSettingsLoadedFromConfig(t *testing.T) {
 	cfg.Rules = []config.Rule{{Port: 22, Colour: "blue"}}
 
 	m := withPrefs(t, &Prefs{Config: cfg})
-	if !m.list.plain || !m.list.off[capture.ClassDNS] || m.list.off[capture.ClassTCP] {
-		t.Errorf("switches not loaded: plain=%v off=%v", m.list.plain, m.list.off)
+	if !m.list.Plain || !m.list.Off[packet.ClassDNS] || m.list.Off[packet.ClassTCP] {
+		t.Errorf("switches not loaded: plain=%v off=%v", m.list.Plain, m.list.Off)
 	}
-	if len(m.list.rules) != 1 || m.list.rules[0].port != 22 || m.list.palette[m.list.rules[0].colour].name != "blue" {
-		t.Errorf("colour rules not loaded: %v", m.list.rules)
+	if len(m.list.Rules) != 1 || m.list.Rules[0].Port != 22 || m.list.Palette[m.list.Rules[0].Colour].Name != "blue" {
+		t.Errorf("colour rules not loaded: %v", m.list.Rules)
 	}
 }
 
@@ -83,7 +83,7 @@ func TestSettingsSavedOnClose(t *testing.T) {
 	}
 
 	// A new view, as after going back to setup, starts with the change.
-	if again := withPrefs(t, m.prefs); len(again.list.rules) != 1 {
+	if again := withPrefs(t, m.prefs); len(again.list.Rules) != 1 {
 		t.Fatal("a new view sharing the prefs should have the colour rule")
 	}
 }
@@ -118,7 +118,7 @@ func TestSetupPassesPrefs(t *testing.T) {
 		t.Fatalf("enter should start a capture, got %T", next)
 	}
 	t.Cleanup(m.src.Stop)
-	if !m.list.plain {
+	if !m.list.Plain {
 		t.Fatal("the packet view should use the setup screen's settings")
 	}
 }

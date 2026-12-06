@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Alfredsson418/observe/internal/capture"
+	"github.com/Alfredsson418/observe/internal/packet"
 )
 
 // dnsView returns conversationView (a TCP connection to 10.0.0.2:443 among
@@ -17,35 +17,35 @@ func dnsView(t *testing.T, width int) Model {
 	t.Helper()
 	base := time.Unix(1_700_000_010, 0)
 	n := 100
-	var ch chan capture.Packet
-	add := func(info capture.DNSInfo, port uint16, at time.Duration) {
+	var ch chan packet.Packet
+	add := func(info packet.DNSInfo, port uint16, at time.Duration) {
 		n++
-		p := capture.Packet{No: n, Time: base.Add(at), Transport: "UDP", Proto: "DNS", DNS: &info, Process: "curl"}
+		p := packet.Packet{No: n, Time: base.Add(at), Transport: "UDP", Proto: "DNS", DNS: &info, Process: "curl"}
 		p.Src, p.Dst, p.SrcPort, p.DstPort = "10.0.0.1:53000", "10.0.0.53:53", 53000, port
 		if info.Response {
 			p.Src, p.Dst, p.SrcPort, p.DstPort = p.Dst, p.Src, port, 53000
 		}
 		ch <- p
 	}
-	return conversationViewWith(t, width, func(c chan capture.Packet) {
+	return conversationViewWith(t, width, func(c chan packet.Packet) {
 		ch = c
 		addAll(add)
 	})
 }
 
 // addAll sends dnsView's DNS packets with add.
-func addAll(add func(info capture.DNSInfo, port uint16, at time.Duration)) {
-	ok := capture.DNSInfo{Response: true, Name: "example.org", Type: "A", Rcode: "NOERROR", Addrs: []string{"10.0.0.2"}, Answered: true}
-	add(capture.DNSInfo{Name: "example.org", Type: "A"}, 53, 0)
+func addAll(add func(info packet.DNSInfo, port uint16, at time.Duration)) {
+	ok := packet.DNSInfo{Response: true, Name: "example.org", Type: "A", Rcode: "NOERROR", Addrs: []string{"10.0.0.2"}, Answered: true}
+	add(packet.DNSInfo{Name: "example.org", Type: "A"}, 53, 0)
 	ok.Delay = 12 * time.Millisecond
 	add(ok, 53, 12*time.Millisecond)
-	add(capture.DNSInfo{Name: "example.org", Type: "A"}, 53, time.Second)
+	add(packet.DNSInfo{Name: "example.org", Type: "A"}, 53, time.Second)
 	ok.Delay = 20 * time.Millisecond
 	add(ok, 53, time.Second+20*time.Millisecond)
-	add(capture.DNSInfo{Name: "missing.example", Type: "AAAA"}, 53, 2*time.Second)
-	add(capture.DNSInfo{Response: true, Name: "missing.example", Type: "AAAA", Rcode: "NXDOMAIN", Answered: true, Delay: 5 * time.Millisecond}, 53, 2*time.Second)
-	add(capture.DNSInfo{Name: "slow.example", Type: "A"}, 53, 3*time.Second)
-	add(capture.DNSInfo{Response: true, Name: "printer.local", Type: "A", Rcode: "NOERROR", Addrs: []string{"10.0.0.9"}}, 5353, 4*time.Second)
+	add(packet.DNSInfo{Name: "missing.example", Type: "AAAA"}, 53, 2*time.Second)
+	add(packet.DNSInfo{Response: true, Name: "missing.example", Type: "AAAA", Rcode: "NXDOMAIN", Answered: true, Delay: 5 * time.Millisecond}, 53, 2*time.Second)
+	add(packet.DNSInfo{Name: "slow.example", Type: "A"}, 53, 3*time.Second)
+	add(packet.DNSInfo{Response: true, Name: "printer.local", Type: "A", Rcode: "NOERROR", Addrs: []string{"10.0.0.9"}}, 5353, 4*time.Second)
 }
 
 // TestDNSView checks the rows (newest first, mDNS left out), what each

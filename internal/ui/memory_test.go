@@ -10,13 +10,14 @@ import (
 
 	"github.com/Alfredsson418/observe/internal/capture"
 	"github.com/Alfredsson418/observe/internal/config"
+	"github.com/Alfredsson418/observe/internal/packet"
 )
 
 // memoryModel returns a packet view with settings cfg and disk caches in a
 // temporary folder, sized 120×40, holding n packets (TCP and UDP in turn).
 func memoryModel(t *testing.T, cfg config.Config, n int) Model {
 	t.Helper()
-	ch := make(chan capture.Packet, n)
+	ch := make(chan packet.Packet, n)
 	m := New(newFakeSource("test0", ""), ch, &Prefs{Config: cfg, CacheDir: t.TempDir()})
 	t.Cleanup(func() { m.stopCache() })
 	for i := 1; i <= n; i++ {
@@ -93,7 +94,7 @@ func TestDiskCache(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ch := make(chan capture.Packet, 2000)
+	ch := make(chan packet.Packet, 2000)
 	src.Run(ch)
 	if len(ch) != 1500 {
 		t.Fatalf("the saved file holds %d packets, want 1500", len(ch))
