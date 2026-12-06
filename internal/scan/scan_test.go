@@ -39,6 +39,7 @@ func localPorts(t *testing.T) (openTCP, closedTCP, openUDP uint16) {
 			if err != nil {
 				return
 			}
+			c.Write([]byte("SSH-2.0-Test_1.0\r\nmore\n"))
 			c.Close()
 		}
 	}()
@@ -98,7 +99,7 @@ func TestScanLocalhost(t *testing.T) {
 		t.Errorf("3 ports on 2 transports should be 6 probes, got %d", s.Total())
 	}
 	got := collect(t, s)
-	for _, want := range []Result{{openTCP, "TCP", Open}, {closedTCP, "TCP", Closed}, {openUDP, "UDP", Open}} {
+	for _, want := range []Result{{Port: openTCP, Transport: "TCP", State: Open}, {Port: closedTCP, Transport: "TCP", State: Closed}, {Port: openUDP, Transport: "UDP", State: Open}} {
 		if !got[want] {
 			t.Errorf("want %+v among %v", want, got)
 		}
@@ -126,5 +127,27 @@ func TestScanStop(t *testing.T) {
 	}
 	if _, err := Start("127.0.0.1", Options{Ports: ports}); err == nil {
 		t.Error("a scan with neither TCP nor UDP should be refused")
+	}
+}
+
+// TestBanners checks a scan with Banners reads the first line an open port
+// sends, and that one without doesn't.
+func TestBanners(t *testing.T) {
+	openTCP, _, _ := localPorts(t)
+	for _, banners := range []bool{true, false} {
+		s, err := Start("127.0.0.1", Options{TCP: true, Ports: []uint16{openTCP}, Parallel: 1, Timeout: 2 * time.Second, Banners: banners})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := Result{Port: openTCP, Transport: "TCP", State: Open}
+		if banners {
+			want.Banner = "SSH-2.0-Test_1.0"
+		}
+		if got := collect(t, s); !got[want] {
+			t.Errorf("banners %v: want %+v, got %v", banners, want, got)
+		}
+	}
+	if got := bannerLine([]byte("\x00220 mail\x07 ready\r\nEHLO")); got != "220 mail ready" {
+		t.Errorf("bannerLine: %q", got)
 	}
 }

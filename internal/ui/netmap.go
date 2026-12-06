@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Alfredsson418/observe/internal/oui"
 	"github.com/Alfredsson418/observe/internal/packet"
 )
 
@@ -234,6 +235,15 @@ func (t *totals) roles(gw string, nets []*net.IPNet) map[string]netRole {
 		}
 	}
 	return out
+}
+
+// macText returns MAC address mac with its maker, if known, e.g.
+// "b8:27:eb:12:34:56 (Raspberry Pi Foundation)".
+func macText(mac string) string {
+	if maker := oui.Maker(mac); maker != "" {
+		return mac + " (" + maker + ")"
+	}
+	return mac
 }
 
 // isPrivate reports whether ip is a private, link-local or loopback

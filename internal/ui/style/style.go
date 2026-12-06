@@ -17,6 +17,8 @@ var (
 	goodColour = lipgloss.Color("42")  // capturing, success notices
 	warnColour = lipgloss.Color("214") // paused, questions
 	badColour  = lipgloss.Color("196") // errors
+	outColour  = lipgloss.Color("39")  // the map's links out of the local network
+	outFaint   = lipgloss.Color("24")  // the same, dimmed
 )
 
 // Text styles shared by every screen.
@@ -55,4 +57,12 @@ var (
 	PopupTitle  = Title
 	PopupHeader = lipgloss.NewStyle().Bold(true)
 	PopupCursor = lipgloss.NewStyle().Foreground(accent).Bold(true)
+)
+
+// The network map: links that leave the local network, bright (the picked
+// host's) and dimmed, and the frames around its zones.
+var (
+	MapOut      = lipgloss.NewStyle().Foreground(outColour)
+	MapOutFaint = lipgloss.NewStyle().Foreground(outFaint)
+	MapFrame    = lipgloss.NewStyle().Foreground(faint)
 )

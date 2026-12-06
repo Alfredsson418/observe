@@ -149,6 +149,7 @@ func TestLoadErrors(t *testing.T) {
 		{"short timeout", `{"scan": {"timeout_ms": 1}}`, "scan: timeout_ms 1 is out of range"},
 		{"negative delay", `{"scan": {"delay_ms": -5}}`, "scan: delay_ms -5 is out of range"},
 		{"bad scan ports", `{"scan": {"ports": "http"}}`, "scan: ports are numbers"},
+		{"negative sweep delay", `{"scan": {"sweep_delay_ms": -1}}`, "scan: sweep_delay_ms -1 is out of range"},
 	}
 	for _, tt := range tests {
 		path := writeFile(t, tt.body)

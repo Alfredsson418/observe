@@ -60,11 +60,13 @@ func (m Model) finish(action leaveAction) (tea.Model, tea.Cmd) {
 		m.src.Stop()
 		m.stopCache()
 		m.stopScan()
+		m.stopSweep()
 		return m, tea.Quit
 	case goBack:
 		m.src.Stop()
 		m.stopCache()
 		m.stopScan()
+		m.stopSweep()
 		next := m.back()
 		if m.width > 0 {
 			next, _ = next.Update(tea.WindowSizeMsg{Width: m.width, Height: m.height})

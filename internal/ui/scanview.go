@@ -30,6 +30,7 @@ const (
 	scanRowParallel
 	scanRowTimeout
 	scanRowDelay
+	scanRowBanners
 	scanRowStart
 	numScanRows
 )
@@ -138,6 +139,8 @@ func (m Model) handleScanKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			f.set.UDP = !f.set.UDP
 		case scanRowRandom:
 			f.set.Random = !f.set.Random
+		case scanRowBanners:
+			f.set.Banners = !f.set.Banners
 		case scanRowStart:
 			return m.startScan()
 		}
@@ -190,7 +193,8 @@ func (m Model) startScan() (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	s, err := scan.Start(m.scanForm.host, scan.Options{TCP: set.TCP, UDP: set.UDP, Ports: ports, Random: set.Random,
-		Parallel: set.Parallel, Timeout: time.Duration(set.TimeoutMS) * time.Millisecond, Delay: time.Duration(set.DelayMS) * time.Millisecond})
+		Parallel: set.Parallel, Timeout: time.Duration(set.TimeoutMS) * time.Millisecond, Delay: time.Duration(set.DelayMS) * time.Millisecond,
+		Banners: set.Banners})
 	if err != nil {
 		m.scanForm.err = err.Error()
 		return m, nil
@@ -266,17 +270,18 @@ func (m Model) scanLines(add func(func(...string) string, string, ...any), ip st
 		return cmp.Or(cmp.Compare(a.Port, b.Port), cmp.Compare(a.Transport, b.Transport))
 	})
 	for _, res := range open {
-		add(plain, "  %-10s %s", fmt.Sprintf("%d/%s", res.Port, strings.ToLower(res.Transport)), res.State)
+		add(plain, "  %-10s %s %s", fmt.Sprintf("%d/%s", res.Port, strings.ToLower(res.Transport)), res.State, res.Banner)
 	}
 }
 
 // scanView returns the scan popup: its title with the host, a warning that
-// scanning sends packets, a row per setting with the highlighted one
+// scanning sends packets and needs permission, a row per setting with the highlighted one
 // marked, why the last start failed, and its key help.
 func (m Model) scanView() string {
 	f := m.scanForm
 	lines := []string{style.PopupTitle.Render("Scan " + f.host),
-		style.Dim.Render("Sends packets to this host: only scan hosts you may."), ""}
+		style.Warn.Render(scanWarning),
+		style.Dim.Render("Sends packets to this host: only scan hosts you have permission to."), ""}
 	row := func(r int, text string) {
 		mark := "  "
 		if r == f.cursor {
@@ -301,6 +306,7 @@ func (m Model) scanView() string {
 	row(scanRowParallel, fmt.Sprintf("Parallel  ‹ %d › probes at once", f.set.Parallel))
 	row(scanRowTimeout, fmt.Sprintf("Timeout   ‹ %d ms › per probe", f.set.TimeoutMS))
 	row(scanRowDelay, fmt.Sprintf("Delay     ‹ %d ms › between probes", f.set.DelayMS))
+	row(scanRowBanners, check(f.set.Banners, "Banners: read what open TCP ports say first"))
 	start := "Start scan"
 	if m.scanning.running() {
 		start = "Start scan (stops the one running)"

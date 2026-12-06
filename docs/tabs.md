@@ -53,28 +53,50 @@ latest rate. `+`/`-` zoom, `[`/`]` move through the last hour.
 
 ## Map
 
-The local network: this machine (green), the gateway (yellow), other hosts
-on the link, and everything beyond the gateway as one **internet** node.
-observe works it out from the traffic, sending nothing (until you scan):
+The network in two frames: the **local network** (this machine in green,
+the other hosts on the link) and the **internet** (the five busiest remote
+hosts, the rest folded into one "+N more hosts" node). The gateway (yellow)
+sits on the edge between them. Grey links stay inside the local network;
+blue links carry traffic out of it.
+
+observe works it out from the traffic, sending nothing unless you scan or
+look for hosts:
 
 - A host is local if it answered ARP, sent from its own MAC address, or is
   in the capture interface's network.
 - The gateway is the MAC address many remote addresses arrive with.
 - Without Ethernet (loopback, VPNs), private addresses count as local.
+- Names come from DNS and TLS, and from what devices announce themselves
+  (mDNS, LLMNR, NetBIOS, DHCP), so `printer.local` and `desktop-42` show.
+- The device's maker comes from its MAC address, e.g. `(Apple)`. Phones
+  and laptops often make up their address; those say `private address`.
 
-The panel for the picked host shows its addresses and role, bytes each way,
-the **services** it offers (with program, clients and last use), the
-services it **uses**, and warnings: its address claimed by another MAC, or
-ARP requests nobody answered. For the internet it lists the busiest remote
-hosts.
+The panel beside the map describes the picked host: its addresses, role,
+traffic, the **services** it offers and **uses**, scan results, and
+warnings (its address claimed by another MAC, ARP requests nobody
+answered).
 
-`tab` picks one of the host's services, so `enter` filters to
-`host IP and tcp port N` instead of the whole host.
+### Host popup
+
+`enter` (or clicking the picked host) opens a popup with the host's **open
+ports**: those its last scan found, with what they say about themselves if
+banners were on, and those seen accepting connections in the traffic. Pick
+a row with `↑`/`↓` and run it with `enter`:
+
+- a port: show the host's traffic on that port
+- show its traffic
+- scan its ports, or stop the scan
+- show it in the conversations graph
+
+For the "+N more hosts" node it lists the busiest of them instead.
+`tab` on the map still picks one of the host's services, so `enter` filters
+to it directly.
 
 ### Port scan
 
-`p` scans the picked host for open ports. This sends packets to it, so only
-scan hosts you are allowed to. A popup sets:
+`p` scans the picked host for open ports. This sends packets to it.
+**Scanning hosts without permission may be illegal: scan only hosts you
+have permission to, at your own risk.** A popup sets:
 
 - **Ports:** numbers and ranges, e.g. `1-1024` or `22,80,8000-8100`
 - **TCP / UDP:** TCP connects to each port; UDP sends an empty datagram
@@ -82,9 +104,21 @@ scan hosts you are allowed to. A popup sets:
 - **Parallel:** probes at once
 - **Timeout:** how long a probe waits
 - **Delay:** the least time between probes, to go easy on the host
+- **Banners:** read the first line an open TCP port sends by itself, such
+  as `SSH-2.0-OpenSSH_9.6`; observe never sends a request
 
-`enter` starts the scan, which runs in the background; `x` stops it. The
-panel shows progress and the open ports. A TCP port is `open`, `closed` or
-`filtered` (no answer). UDP ports often ignore an empty datagram, so a UDP
-port without an answer shows as `open|filtered`. The settings are saved, and
-their defaults are under `scan` in the settings file.
+`enter` starts the scan, which runs in the background; `x` stops it. A TCP
+port is `open`, `closed` or `filtered` (no answer). UDP ports often ignore
+an empty datagram, so a UDP port without an answer counts as
+`open|filtered`. The settings are saved under `scan` in the settings file.
+
+### Find quiet hosts
+
+`f` looks for devices that haven't sent anything: it asks every address of
+the local network "who has this address?" over ARP, and the ones that
+answer appear on the map. It sends packets, so the first `f` says what it
+would send, with the same warning as the port scan (probing networks
+without permission may be illegal; you do it at your own risk), and a
+second `f` starts it; `f` again stops it. It needs a live
+capture on an Ethernet or Wi-Fi interface, and networks of at most 4096
+addresses. `sweep_delay_ms` in the settings file sets the pace.

@@ -118,3 +118,41 @@ func TestHostTableForgetsOldest(t *testing.T) {
 		t.Fatal("a known address should be renamed in place")
 	}
 }
+
+// TestLocalHostNames checks names devices announce: an mDNS answer names
+// an address, a DNS answer replaces it but an mDNS answer doesn't replace
+// a DNS one, and a DHCP host name names the address the client is given
+// later.
+func TestLocalHostNames(t *testing.T) {
+	h := NewHostTable()
+	see := func(sp, dp uint16, payload gopacket.SerializableLayer) {
+		ip := &layers.IPv4{Version: 4, TTL: 64, Protocol: layers.IPProtocolUDP, SrcIP: packettest.IPA, DstIP: packettest.IPB}
+		udp := &layers.UDP{SrcPort: layers.UDPPort(sp), DstPort: layers.UDPPort(dp)}
+		_ = udp.SetNetworkLayerForChecksum(ip)
+		data := packettest.Build(t, &layers.Ethernet{SrcMAC: packettest.MACA, DstMAC: packettest.MACB, EthernetType: layers.EthernetTypeIPv4}, ip, udp, payload)
+		p := packettest.Decode(data)
+		h.Observe(&p, gopacket.NewPacket(data, layers.LinkTypeEthernet, gopacket.Default))
+	}
+	answer := func(name string, at net.IP) *layers.DNS {
+		return &layers.DNS{QR: true, Answers: []layers.DNSResourceRecord{
+			{Name: []byte(name), Type: layers.DNSTypeA, Class: layers.DNSClassIN, IP: at}}}
+	}
+	printer := net.IPv4(192, 168, 1, 20).To4()
+	see(5353, 5353, answer("printer.local", printer))
+	if got := h.name(printer); got != "printer.local" {
+		t.Fatalf("mDNS: %q", got)
+	}
+	see(53, 53000, answer("printer.example.org", printer))
+	see(5353, 5353, answer("printer.local", printer))
+	if got := h.name(printer); got != "printer.example.org" {
+		t.Errorf("a DNS name should win over mDNS, got %q", got)
+	}
+
+	phone := net.IPv4(192, 168, 1, 40).To4()
+	see(68, 67, &layers.DHCPv4{Operation: layers.DHCPOpRequest, ClientHWAddr: packettest.MACA,
+		Options: []layers.DHCPOption{layers.NewDHCPOption(layers.DHCPOptHostname, []byte("Pixel-7"))}})
+	see(67, 68, &layers.DHCPv4{Operation: layers.DHCPOpReply, ClientHWAddr: packettest.MACA, YourClientIP: phone})
+	if got := h.name(phone); got != "pixel-7" {
+		t.Errorf("DHCP: the name given in the request should name the address in the reply, got %q", got)
+	}
+}

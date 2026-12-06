@@ -91,6 +91,9 @@ type Scan struct {
 	Parallel  int    `json:"parallel"`   // probes at once
 	TimeoutMS int    `json:"timeout_ms"` // how long a probe waits for an answer
 	DelayMS   int    `json:"delay_ms"`   // the least time between starting two probes
+	Banners   bool   `json:"banners"`    // read what open TCP ports send first
+
+	SweepDelayMS int `json:"sweep_delay_ms"` // finding quiet hosts: the least time between two ARP requests
 }
 
 // Config is the whole settings file.
@@ -262,6 +265,8 @@ func (s Scan) check(checkPorts func(string) error) error {
 		return fmt.Errorf("scan: timeout_ms %d is out of range; use %d to %d", s.TimeoutMS, MinScanTimeout, MaxScanTimeout)
 	case s.DelayMS < 0 || s.DelayMS > MaxScanDelay:
 		return fmt.Errorf("scan: delay_ms %d is out of range; use 0 to %d", s.DelayMS, MaxScanDelay)
+	case s.SweepDelayMS < 0 || s.SweepDelayMS > MaxScanDelay:
+		return fmt.Errorf("scan: sweep_delay_ms %d is out of range; use 0 to %d", s.SweepDelayMS, MaxScanDelay)
 	}
 	if checkPorts != nil {
 		if err := checkPorts(s.Ports); err != nil {

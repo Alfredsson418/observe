@@ -86,3 +86,29 @@ func TestDefaultIndex(t *testing.T) {
 		}
 	}
 }
+
+// TestARPRequest checks the frame decodes as a broadcast ARP request with
+// the addresses given, and that the wrong kind of address is refused.
+func TestARPRequest(t *testing.T) {
+	src, target := net.IPv4(192, 168, 1, 10), net.IPv4(192, 168, 1, 77)
+	data, err := ARPRequest(packettest.MACA, src, target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := packettest.Decode(data)
+	if p.ARP == nil || p.ARP.Reply || p.ARP.SenderIP != "192.168.1.10" || p.ARP.TargetIP != "192.168.1.77" ||
+		p.DstMAC != "ff:ff:ff:ff:ff:ff" || p.SrcMAC != packettest.MACA.String() {
+		t.Fatalf("got %+v (ARP %+v)", p, p.ARP)
+	}
+	if _, err := ARPRequest(packettest.MACA, net.ParseIP("fe80::1"), target); err == nil {
+		t.Error("an IPv6 sender should be refused")
+	}
+}
+
+// TestFileCantSend checks a file capture refuses to send.
+func TestFileCantSend(t *testing.T) {
+	s := &Source{file: true}
+	if err := s.WritePacket([]byte{1}); err == nil {
+		t.Error("a file capture should refuse to send")
+	}
+}

@@ -39,6 +39,12 @@ type Source interface {
 	// netmasks, or nil for a file: hosts inside them are on the local
 	// link, and the addresses themselves are this machine's.
 	Networks() []*net.IPNet
+	// HardwareAddr returns the capture interface's MAC address, or nil for
+	// a file or an interface without one.
+	HardwareAddr() net.HardwareAddr
+	// WritePacket sends a whole link-layer frame out of the capture
+	// interface, or returns why it can't (a file can't send).
+	WritePacket(data []byte) error
 }
 
 // Make sure the real capture keeps satisfying Source.

@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"math/rand/v2"
 	"net"
 	"slices"
@@ -16,6 +17,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode"
 )
 
 // State is what a probe found out about a port.
@@ -43,6 +45,7 @@ type Result struct {
 	Port      uint16
 	Transport string // "TCP" or "UDP"
 	State     State
+	Banner    string // the first line an open TCP port sent by itself, with Options.Banners; "" if none
 }
 
 // Options say what a scan tries and how fast.
@@ -53,6 +56,7 @@ type Options struct {
 	Parallel int           // probes at once; at least 1
 	Timeout  time.Duration // how long a probe waits for an answer
 	Delay    time.Duration // the least time between starting two probes; 0 for none
+	Banners  bool          // read what open TCP ports send first, waiting up to Timeout
 }
 
 // Scan is a scan running in the background. Read its results from Results
@@ -121,11 +125,13 @@ func Start(host string, opt Options) (*Scan, error) {
 	for range max(opt.Parallel, 1) {
 		wg.Go(func() {
 			for p := range jobs {
-				state := tryTCP
+				var r Result
 				if p.transport == "UDP" {
-					state = tryUDP
+					r = Result{Port: p.port, Transport: "UDP", State: tryUDP(ctx, host, p.port, opt.Timeout)}
+				} else {
+					state, banner := tryTCP(ctx, host, p.port, opt.Timeout, opt.Banners)
+					r = Result{Port: p.port, Transport: "TCP", State: state, Banner: banner}
 				}
-				r := Result{Port: p.port, Transport: p.transport, State: state(ctx, host, p.port, opt.Timeout)}
 				if ctx.Err() != nil {
 					return // stopped: the probe was cut short, so it found nothing
 				}
@@ -152,19 +158,43 @@ func (s *Scan) Total() int { return s.total }
 func (s *Scan) Stop() { s.cancel() }
 
 // tryTCP connects to port on host, waiting at most timeout, and closes the
-// connection at once. It returns Open if it was accepted, Closed if it was
-// refused, and Filtered if nothing answered or the host can't be reached.
-func tryTCP(ctx context.Context, host string, port uint16, timeout time.Duration) State {
+// connection. With banner true it first waits up to timeout for the port
+// to send something by itself, never sending anything. It returns Open if
+// the connection was accepted, Closed if it was refused, and Filtered if
+// nothing answered or the host can't be reached, and the first line the
+// port sent ("" if none).
+func tryTCP(ctx context.Context, host string, port uint16, timeout time.Duration, banner bool) (State, string) {
 	d := net.Dialer{Timeout: timeout}
 	conn, err := d.DialContext(ctx, "tcp", net.JoinHostPort(host, strconv.Itoa(int(port))))
-	if err == nil {
-		conn.Close()
-		return Open
+	if err != nil {
+		if errors.Is(err, syscall.ECONNREFUSED) {
+			return Closed, ""
+		}
+		return Filtered, ""
 	}
-	if errors.Is(err, syscall.ECONNREFUSED) {
-		return Closed
+	defer conn.Close()
+	if !banner {
+		return Open, ""
 	}
-	return Filtered
+	stop := context.AfterFunc(ctx, func() { conn.SetDeadline(time.Now()) })
+	defer stop()
+	conn.SetReadDeadline(time.Now().Add(timeout))
+	buf := make([]byte, maxBanner)
+	n, _ := io.ReadAtLeast(conn, buf, 1)
+	return Open, bannerLine(buf[:n])
+}
+
+// bannerLine returns the first line of data, as text: cut at the first
+// line break, with other control characters and invalid UTF-8 dropped,
+// and spaces trimmed.
+func bannerLine(data []byte) string {
+	line, _, _ := strings.Cut(strings.ToValidUTF8(string(data), ""), "\n")
+	return strings.TrimSpace(strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, line))
 }
 
 // tryUDP sends an empty datagram to port on host and waits at most timeout

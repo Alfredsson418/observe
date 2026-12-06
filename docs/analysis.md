@@ -30,9 +30,10 @@ mid-connection can make data look missing.
 ## Host names
 
 Names come from the traffic, with no lookups of observe's own: DNS answers,
-and the server name in TLS Client Hellos. They replace addresses in the list
-(`example.org:443`); turn this off with `hostnames`. DNS over HTTPS and QUIC
-hide them.
+the server name in TLS Client Hellos, and the names local devices announce
+in mDNS, LLMNR, NetBIOS and DHCP (these never replace a DNS name). They
+replace addresses in the list (`example.org:443`); turn this off with
+`hostnames`. DNS over HTTPS and QUIC hide them.
 
 ## Saving
 

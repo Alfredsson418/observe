@@ -33,6 +33,7 @@ internal/packet/            what one packet is; imports nothing of ours (but pac
   decode.go                 Class, classify; Summarize fills list columns; Details()/Hex() for the detail pane
   dns.go                    DNSInfo (Packet.DNS), NewDNSInfo; Millis
   tls.go                    ServerName: the SNI in a TLS Client Hello
+  localnames.go             LocalNames (mDNS, LLMNR, NetBIOS) and NewDHCPName: names devices announce
   arp.go                    ARPInfo (Packet.ARP), NewARPInfo
   addr.go                   Addrs: a decoded packet's IP addresses
   services.go               PortNames: port → name from overrides, then /etc/services
@@ -53,14 +54,19 @@ internal/pcapfile/
   cache.go                  Cache: pcapng file written in the background (disk_cache); SaveTo, Remove
   globals.go                the disk cache's folder, queue and buffer
 internal/capture/
-  capture.go                Source: open live/file capture, the read loop (Run), process tagging
-  devices.go                Devices, DefaultDevice, DefaultIndex
+  capture.go                Source: open live/file capture, the read loop (Run), process tagging; WritePacket, ARPRequest
+  devices.go                Devices, DefaultDevice, DefaultIndex; the interface's MAC (HardwareAddr)
   globals.go                read timeout
 internal/procs/
   procs.go                  Watcher: polls lsof, maps local ports to processes (Table)
   globals.go                RefreshInterval
 internal/scan/
-  scan.go                   Start: probes a host's TCP/UDP ports in the background (Results, Stop); ParsePorts
+  scan.go                   Start: probes a host's TCP/UDP ports in the background (Results, Stop, banners); ParsePorts
+  sweep.go                  StartSweep: asks a list of addresses one by one (the ARP sweep); SweepTargets
+  globals.go                maxBanner
+internal/oui/
+  oui.go                    Maker: a MAC address's maker from the embedded IEEE list (oui.txt.gz)
+  gen.go                    go generate: downloads the list and writes oui.txt.gz
 internal/config/
   default.jsonc             every default setting; embedded, and written out as the user's file
   config.go                 Config: Load (merges the file over the defaults), Validate, Save, Path
@@ -83,6 +89,8 @@ internal/ui/
   netmap.go                 what the Map tab knows: hosts, MACs and ARP in totals, gatewayMAC, roles, services
   mapview.go                the Map tab: refreshMap (nodes, links, steady layout), the drawing and panel, keys
   scanview.go               the scan popup (p on the Map tab), running a scan (drainScan, stopScan), its panel lines
+  hostview.go               the host popup (enter on the Map tab): open ports and actions; showFilter
+  sweep.go                  finding quiet hosts (f on the Map tab): sweepPlan, sweepKey, stopSweep
   tables.go                 the tabs (tabs, switchTab, tabBar) and what the views of totals share: totals, tableList, tableKey
   columns.go                the packet list's columns: columnInfo, the user's choice and order, widths, cells
   mouse.go                  scrollWheel (the wheel as arrow keys) and click: tabs, rows, graph hosts, the detail pane
@@ -97,9 +105,9 @@ internal/ui/
     table.go                TableColumn, FitTable (drops columns on narrow screens), Pick
     help.go                 HelpItem, FitHelp: a help line fitted to the width
     overlay.go              Overlay (a popup over the screen), ScrollLines
-    canvas.go               Canvas: braille-dot lines and text on a block of cells
+    canvas.go               Canvas: braille-dot lines, text and titled frames on a block of cells
     layout.go               Layout: force-directed node placement, steady from earlier positions
-    graph.go                Graph (steady places, the picked node, ↑/↓ picking), DrawGraph: both graphs use them
+    graph.go                Graph (steady places, the picked node, ↑/↓ picking; PlaceIn zones), DrawGraph: both graphs use them
     globals.go              header lines, minFlexWidth, how Layout settles
 ```
 
@@ -113,9 +121,9 @@ Packages depend one way only. `packet` is at the bottom and imports
 nothing of ours; `filter`, `analyze` and `pcapfile` import only `packet`;
 `capture` imports those four. `ui/style` imports nothing of ours,
 `ui/widget` imports `style`, `packet` and `config`, and `ui` imports
-those and `capture`, `filter`, `pcapfile` and `scan` (`analyze` only in
-tests). `main` imports `ui`, `capture`, `packet`, `config` and `procs`.
-`config`, `procs` and `scan` import nothing of ours, and the capture side (`packet` up to
+those and `capture`, `filter`, `pcapfile`, `scan` and `oui` (`analyze`
+only in tests). `main` imports `ui`, `capture`, `packet`, `config` and
+`procs`. `config`, `procs`, `scan` and `oui` import nothing of ours, and the capture side (`packet` up to
 `capture`) never imports `ui`, `config` or `procs`; tests aside: a
 package's external tests (`package x_test`) may import packages above it,
 as `pcapfile`'s tests read files back with `capture.OpenFile`, and

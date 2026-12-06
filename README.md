@@ -53,11 +53,15 @@ Live capture needs root, or Wireshark's ChmodBPF on macOS.
 | Protocols | traffic per protocol, with share and rate |
 | DNS | names looked up, their answers and answer times |
 | Traffic | bytes or packets per second over time, with problem marks |
-| Map | the local network around the gateway, each host's services, and port scans (`p`) |
+| Map | the local network and the internet around the gateway, each host's open ports, port scans and finding quiet hosts |
 
 `←`/`→` switch tabs and `esc` goes back to Packets. On every tab, `enter`
 filters the packet list to the selected row, and `/` and `o` set the display
 filter and options. See [docs/tabs.md](docs/tabs.md).
+
+The Map tab's port scans and host search send packets to other hosts.
+Scanning hosts or networks without permission may be illegal: only scan
+those you have permission to. You do so at your own risk.
 
 ## Keys
 

@@ -131,11 +131,11 @@ func TestClickGraphs(t *testing.T) {
 	}
 
 	m = mapModel(t, 140)
-	x, y = findText(t, m.View(), " internet ")
-	if m = send(m, clickOn(x+2, y)); m.mapPlot.Pick != internetKey {
-		t.Fatalf("click on the internet picked %q", m.mapPlot.Pick)
+	x, y = findText(t, m.View(), " 1.1.1.1 ")
+	if m = send(m, clickOn(x+2, y)); m.mapPlot.Pick != "1.1.1.1" {
+		t.Fatalf("click on 1.1.1.1 picked %q", m.mapPlot.Pick)
 	}
-	if m = send(m, clickOn(0, y)); m.mapPlot.Pick != internetKey {
+	if m = send(m, clickOn(1, y)); m.mapPlot.Pick != "1.1.1.1" {
 		t.Error("a click beside the labels should change nothing")
 	}
 }

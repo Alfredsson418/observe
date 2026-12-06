@@ -64,6 +64,16 @@ func deviceNetworks(name string) []*net.IPNet {
 	return out
 }
 
+// interfaceMAC returns the MAC address of the interface named name, or nil
+// if it has none or can't be looked up.
+func interfaceMAC(name string) net.HardwareAddr {
+	i, err := net.InterfaceByName(name)
+	if err != nil || len(i.HardwareAddr) != 6 {
+		return nil
+	}
+	return i.HardwareAddr
+}
+
 // DefaultDevice returns the name of the interface most likely to carry real
 // traffic, as chosen by DefaultIndex. It returns an error if libpcap can't
 // list interfaces or there are none.

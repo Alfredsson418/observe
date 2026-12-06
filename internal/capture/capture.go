@@ -50,6 +50,7 @@ type Source struct {
 	arp    *analyze.ARPTable         // notices an IP address claimed by two MAC addresses
 	stored map[int]pcapfile.ProcInfo // a file's packet processes, by packet number from 0; nil if none
 	nets   []*net.IPNet              // live: the interface's addresses with their netmasks
+	mac    net.HardwareAddr          // live: the interface's MAC address; nil if it has none
 
 	handle *pcap.Handle
 	link   layers.LinkType
@@ -78,6 +79,43 @@ func (s *Source) LinkType() layers.LinkType { return s.link }
 // which say which hosts share its link, or nil for a file or an interface
 // libpcap gave none for.
 func (s *Source) Networks() []*net.IPNet { return s.nets }
+
+// HardwareAddr returns the capture interface's MAC address, or nil for a
+// file or an interface without one (loopback, tunnels).
+func (s *Source) HardwareAddr() net.HardwareAddr { return s.mac }
+
+// WritePacket sends frame data, a whole link-layer frame, out of the
+// capture interface. It returns an error for a file, or if the interface
+// refuses (sending needs the same rights as capturing).
+func (s *Source) WritePacket(data []byte) error {
+	if s.file {
+		return errors.New("can't send packets while reading a file")
+	}
+	if err := s.handle.WritePacketData(data); err != nil {
+		return fmt.Errorf("send on %s: %w", s.name, err)
+	}
+	return nil
+}
+
+// ARPRequest returns an Ethernet frame asking, from MAC address srcMAC and
+// address srcIP, which machine has IPv4 address target, sent to every
+// machine on the link. It returns an error if an address is not the right
+// kind.
+func ARPRequest(srcMAC net.HardwareAddr, srcIP, target net.IP) ([]byte, error) {
+	src, dst := srcIP.To4(), target.To4()
+	if len(srcMAC) != 6 || src == nil || dst == nil {
+		return nil, errors.New("ARP needs an Ethernet address and two IPv4 addresses")
+	}
+	eth := &layers.Ethernet{SrcMAC: srcMAC, DstMAC: layers.EthernetBroadcast, EthernetType: layers.EthernetTypeARP}
+	arp := &layers.ARP{AddrType: layers.LinkTypeEthernet, Protocol: layers.EthernetTypeIPv4, HwAddressSize: 6, ProtAddressSize: 4,
+		Operation: layers.ARPRequest, SourceHwAddress: srcMAC, SourceProtAddress: src,
+		DstHwAddress: make([]byte, 6), DstProtAddress: dst}
+	buf := gopacket.NewSerializeBuffer()
+	if err := gopacket.SerializeLayers(buf, gopacket.SerializeOptions{FixLengths: true}, eth, arp); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
 
 // OpenFile opens the pcap or pcapng file at path for reading. If filter is
 // not empty, it is applied so only matching packets are read. opt names
@@ -124,7 +162,7 @@ func Open(iface, filter string, opt Options) (*Source, error) {
 		}
 		return nil, errors.New(msg)
 	}
-	s := &Source{name: iface, filter: filter, names: opt.Names, procs: opt.Processes, hosts: analyze.NewHostTable(), tcp: analyze.NewTCPTracker(), dns: analyze.NewDNSTracker(), arp: analyze.NewARPTable(), nets: deviceNetworks(iface), handle: h, link: h.LinkType(), done: make(chan struct{})}
+	s := &Source{name: iface, filter: filter, names: opt.Names, procs: opt.Processes, hosts: analyze.NewHostTable(), tcp: analyze.NewTCPTracker(), dns: analyze.NewDNSTracker(), arp: analyze.NewARPTable(), nets: deviceNetworks(iface), mac: interfaceMAC(iface), handle: h, link: h.LinkType(), done: make(chan struct{})}
 	if err := s.setFilter(filter); err != nil {
 		h.Close()
 		return nil, err

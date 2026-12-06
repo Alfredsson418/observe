@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"fmt"
 	"net"
 	"strings"
 	"testing"
@@ -26,6 +27,13 @@ const (
 // to a printer (192.168.1.20) offering IPP on TCP 631 that a rogue machine
 // also claims in ARP; this machine asked ARP for 192.168.1.99, unanswered.
 func mapModel(t *testing.T, width int) Model {
+	t.Helper()
+	return mapModelWith(t, width, 0)
+}
+
+// mapModelWith is mapModel with extra more remote hosts this machine
+// connected to (203.0.113.1 and up), so some fold into the internet node.
+func mapModelWith(t *testing.T, width, extra int) Model {
 	t.Helper()
 	m, ch := stoppable(t, 0, nil)
 	m.src.(*fakeSource).procs = true
@@ -57,6 +65,11 @@ func mapModel(t *testing.T, width int) Model {
 	arp(true, rogueMAC, "192.168.1.20", "192.168.1.10")
 	arp(false, selfMAC, "192.168.1.10", "192.168.1.99")
 	arp(false, selfMAC, "192.168.1.10", "192.168.1.99")
+	for k := range extra {
+		remote := fmt.Sprintf("203.0.113.%d", k+1)
+		tcp("192.168.1.10:50100", remote+":443", selfMAC, gwMAC, 50100, 443, "SYN", "TLS", true, 60)
+		tcp(remote+":443", "192.168.1.10:50100", gwMAC, selfMAC, 443, 50100, "SYN,ACK", "TLS", false, 60)
+	}
 	return toTab(t, send(m, tickMsg{}), modeMap)
 }
 
@@ -88,17 +101,52 @@ func TestMapRoles(t *testing.T) {
 			t.Errorf("%s is %v, want %v", ip, roles[ip], role)
 		}
 	}
-	if len(m.netmap.nodes) != 4 {
-		t.Fatalf("want this machine, the gateway, the printer and the internet, got %d nodes", len(m.netmap.nodes))
+	if len(m.netmap.nodes) != 5 {
+		t.Fatalf("want this machine, the gateway, the printer and the 2 remote hosts, got %d nodes", len(m.netmap.nodes))
 	}
 	if first := m.netmap.nodes[0]; first.role != roleSelf || m.mapPlot.Pick != first.key {
 		t.Errorf("this machine should come first and be picked, got %q (picked %q)", first.key, m.mapPlot.Pick)
 	}
-	if in := mapNodeAt(t, m, internetKey); len(in.remote) != 2 {
-		t.Errorf("the internet should hold the 2 remote hosts, got %d", len(in.remote))
+	// Links, and whether traffic leaves the local network over them.
+	links := map[string]bool{}
+	for i, l := range m.netmap.links {
+		links[m.netmap.nodes[l[0]].key+" "+m.netmap.nodes[l[1]].key] = m.netmap.external[i]
 	}
-	if len(m.netmap.links) != 4 {
-		t.Errorf("want 4 links (gateway to this machine, printer and internet; this machine to the printer), got %v", m.netmap.links)
+	for pair, external := range map[string]bool{
+		"192.168.1.10 192.168.1.1": true, "192.168.1.1 192.168.1.20": false, "192.168.1.10 192.168.1.20": false,
+		"192.168.1.1 93.184.216.34": true, "192.168.1.1 1.1.1.1": true,
+	} {
+		a, b, _ := strings.Cut(pair, " ")
+		got, ok := links[pair]
+		if !ok {
+			got, ok = links[b+" "+a]
+		}
+		if !ok || got != external {
+			t.Errorf("link %s: present %v external %v, want external %v", pair, ok, got, external)
+		}
+	}
+	if len(m.netmap.links) != 5 {
+		t.Errorf("want 5 links, got %v", links)
+	}
+	if len(m.netmap.frames) != 2 || !strings.HasPrefix(m.netmap.frames[0].title, "Local network") || m.netmap.frames[1].title != "Internet" {
+		t.Errorf("want a local network and an internet frame, got %+v", m.netmap.frames)
+	}
+}
+
+// TestMapFoldsRemoteHosts checks only the busiest remote hosts get their
+// own node, the rest sharing the internet node, which says how many it
+// holds.
+func TestMapFoldsRemoteHosts(t *testing.T) {
+	m := mapModelWith(t, 140, 6) // 8 remote hosts
+	in := mapNodeAt(t, m, internetKey)
+	if len(in.remote) != 8-mapRemoteNodes {
+		t.Fatalf("the internet should hold %d hosts, got %d", 8-mapRemoteNodes, len(in.remote))
+	}
+	if label := m.mapLabel(in); label != fmt.Sprintf("+%d more hosts", 8-mapRemoteNodes) {
+		t.Errorf("label %q", label)
+	}
+	if !strings.Contains(stripANSI(m.View()), "out of the network") {
+		t.Error("the legend should show")
 	}
 }
 
@@ -128,7 +176,7 @@ func TestMapView(t *testing.T) {
 	for _, width := range []int{60, 140} {
 		m := mapModel(t, width)
 		view := stripANSI(m.View())
-		if !containsAll(view, "[Map]", "192.168.1.10", "192.168.1.1", "internet", "this machine", "Uses (2)") {
+		if !containsAll(view, "[Map]", "192.168.1.10", "192.168.1.1", "Internet", "93.184.216.34", "this machine", "Uses (2)") {
 			t.Errorf("width %d: map or panel missing:\n%s", width, view)
 		}
 		if lines := strings.Count(m.View(), "\n") + 1; lines != 30 {
@@ -148,13 +196,25 @@ func TestMapView(t *testing.T) {
 		t.Errorf("the printer's panel should show its service and warning:\n%s", view)
 	}
 	m = send(m, key("G"))
-	if m.mapPlot.Pick != internetKey {
-		t.Fatalf("G should pick the last node, the internet, got %q", m.mapPlot.Pick)
+	if i := m.mapPicked(); i != len(m.netmap.nodes)-1 || m.netmap.nodes[i].role != roleRemote {
+		t.Fatalf("G should pick the last node, a remote host, got %q", m.mapPlot.Pick)
 	}
-	if view := stripANSI(m.View()); !containsAll(view, "2 remote hosts", "Busiest", "93.184.216.34") {
+	if view := stripANSI(m.View()); !strings.Contains(view, "remote host") {
+		t.Errorf("the remote host's panel should say what it is:\n%s", view)
+	}
+	in := mapModelWith(t, 140, 6)
+	in = send(in, key("G"))
+	if in.mapPlot.Pick != internetKey {
+		t.Fatalf("G should pick the internet node last, got %q", in.mapPlot.Pick)
+	}
+	if view := stripANSI(in.View()); !containsAll(view, "3 remote hosts", "Busiest") {
 		t.Errorf("the internet's panel should list its hosts:\n%s", view)
 	}
 	m = send(m, key("g"), key("enter"))
+	if m.mode != modeHost {
+		t.Fatalf("enter should open the host popup, got mode %v", m.mode)
+	}
+	m = send(m, key("enter")) // its first action: show its traffic
 	if m.mode != modeNormal || m.filter == nil || !strings.Contains(m.notice, "192.168.1.10") {
 		t.Errorf("enter should filter to this machine and show the packets, got mode %v, notice %q", m.mode, m.notice)
 	}

@@ -18,7 +18,7 @@ func ScrollLines(lines []string, cursor, room int) []string {
 	if len(lines) <= room {
 		return lines
 	}
-	start := max(min(cursor-room/2, len(lines)-room), 0)
+	start := ScrollStart(len(lines), cursor, room)
 	window := slices.Clone(lines[start : start+room])
 	if start > 0 {
 		window[0] = style.Dim.Render(fmt.Sprintf("  ↑ %d more", start+1))
@@ -27,6 +27,22 @@ func ScrollLines(lines []string, cursor, room int) []string {
 		window[room-1] = style.Dim.Render(fmt.Sprintf("  ↓ %d more", len(lines)-end+1))
 	}
 	return window
+}
+
+// ScrollStart returns the first of n lines that ScrollLines shows in room
+// lines with line cursor in view: 0 when all n fit.
+func ScrollStart(n, cursor, room int) int {
+	if n <= room {
+		return 0
+	}
+	return max(min(cursor-room/2, n-room), 0)
+}
+
+// BoxOrigin returns where Overlay puts box on a screen height lines tall
+// and width cells wide: the line of its top and the column of its left
+// edge.
+func BoxOrigin(box string, height, width int) (top, left int) {
+	return max((height-lipgloss.Height(box))/2, 0), max((width-min(lipgloss.Width(box), width))/2, 0)
 }
 
 // Overlay draws box, a block of lines, centred on top of screen, a block of
@@ -38,8 +54,7 @@ func Overlay(screen, box string, width int) string {
 	lines := strings.Split(screen, "\n")
 	boxLines := strings.Split(box, "\n")
 	boxWidth := min(lipgloss.Width(box), width)
-	top := max((len(lines)-len(boxLines))/2, 0)
-	left := max((width-boxWidth)/2, 0)
+	top, left := BoxOrigin(box, len(lines), width)
 	const reset = "\x1b[0m" // stop colours on one side bleeding into the other
 	for i, bl := range boxLines {
 		y := top + i

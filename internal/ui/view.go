@@ -121,6 +121,10 @@ func (m Model) View() string {
 	if m.mode == modeScan {
 		return widget.Overlay(b.String(), m.scanView(), m.width)
 	}
+	if m.mode == modeHost {
+		box, _ := m.hostView()
+		return widget.Overlay(b.String(), box, m.width)
+	}
 	return b.String()
 }
 
@@ -153,6 +157,8 @@ func (m Model) bottomLine() string {
 		}
 		line = style.Warn.Render(fmt.Sprintf("%d unsaved packets. Save before %s?", m.unsaved(), what)) +
 			style.Dim.Render("  s save · d discard · esc cancel")
+	case m.notice != "" && m.sweepArmed:
+		line = style.Warn.Render(m.notice)
 	case m.notice != "" && m.noticeErr:
 		line = style.Bad.Render(m.notice)
 	case m.notice != "":
@@ -171,6 +177,8 @@ func (m Model) bottomLine() string {
 		line = style.Dim.Render(m.mapHelp())
 	case m.mode == modeScan:
 		line = style.Dim.Render(m.scanHelp())
+	case m.mode == modeHost:
+		line = style.Dim.Render("enter run · ↑/↓ move · esc close · q quit")
 	default:
 		line = style.Dim.Render(m.helpLine())
 	}

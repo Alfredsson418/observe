@@ -72,6 +72,21 @@ const (
 	mapPanelLines   = 8
 	// maxScanPerTick is how many port scan results a tick takes in at most.
 	maxScanPerTick = 5000
+	// hostPopupRemote is how many of the busiest remote hosts the host
+	// popup lists for the internet.
+	hostPopupRemote = 10
+	// hostPortAbout is how wide a port's name and banner get in the host
+	// popup.
+	hostPortAbout = 40
+	// maxSweepAddrs is the most addresses finding quiet hosts asks: a /20.
+	maxSweepAddrs = 4096
+	// mapRemoteNodes is how many of the busiest remote hosts the map draws
+	// as their own nodes; the rest share the "internet" node.
+	mapRemoteNodes = 5
+	// The map splits into the local network (mapLocalShare percent of
+	// the width) and the internet on screens at least mapSplitMin wide.
+	mapLocalShare = 60
+	mapSplitMin   = 60
 )
 
 // The steps ←/→ go through in the scan popup, smallest first: probes at
@@ -87,3 +102,8 @@ var (
 // popup, smallest first; the settings file allows any value between
 // config.MinPackets and config.MaxPackets.
 var maxPacketSteps = []int{1000, 5000, 10000, 20000, 50000, 100000, 200000, 500000, 1_000_000, 2_000_000, 5_000_000, 10_000_000}
+
+// scanWarning is shown wherever observe is about to send probes to other
+// hosts (the port scan popup, finding quiet hosts): scanning hosts or
+// networks without permission may be illegal.
+const scanWarning = "Scanning without permission may be illegal. You do it at your own risk."

@@ -121,6 +121,27 @@ func (c *Canvas) Text(x, y int, s string, st int) {
 	}
 }
 
+// Frame draws a box with rounded corners around the cells from column x of
+// row y, w cells wide and h tall, with title on its top edge, in style id
+// st (-1 for none). Its edges count as text, so lines stop at them and
+// labels keep off them. A box smaller than 2 by 2 is not drawn. It returns
+// nothing.
+func (c *Canvas) Frame(x, y, w, h int, title string, st int) {
+	if w < 2 || h < 2 {
+		return
+	}
+	top := "╭" + strings.Repeat("─", w-2) + "╮"
+	c.Text(x, y, top, st)
+	for row := y + 1; row < y+h-1; row++ {
+		c.Text(x, row, "│", st)
+		c.Text(x+w-1, row, "│", st)
+	}
+	c.Text(x, y+h-1, "╰"+strings.Repeat("─", w-2)+"╯", st)
+	if title != "" && w > 6 {
+		c.Text(x+2, y, " "+runewidth.Truncate(title, w-6, "…")+" ", st)
+	}
+}
+
 // View returns the canvas as h lines of w cells, each run of cells with the
 // same style rendered once.
 func (c *Canvas) View() string {

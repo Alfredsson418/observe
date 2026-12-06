@@ -57,7 +57,7 @@ func untilScanned(t *testing.T, m Model) Model {
 // changes its settings, refuses bad ports, scans, shows the results in the
 // panel and saves the settings.
 func TestScanPopup(t *testing.T) {
-	m := mapModel(t, 140)
+	m := mapModelWith(t, 140, 6)
 	if m = send(m, key("G"), key("p")); m.mode != modeMap || !m.noticeErr {
 		t.Fatalf("the internet has no address to scan, got mode %v notice %q", m.mode, m.notice)
 	}
@@ -65,14 +65,15 @@ func TestScanPopup(t *testing.T) {
 	if m.mode != modeScan || m.tab() != modeMap {
 		t.Fatalf("p should open the scan popup over the map, got %v", m.mode)
 	}
-	if view := stripANSI(m.View()); !containsAll(view, "Scan 192.168.1.10", "only scan hosts you may", "1024 ports", "esc close") {
+	if view := stripANSI(m.View()); !containsAll(view, "Scan 192.168.1.10", "may be illegal", "only scan hosts you have permission to", "1024 ports", "esc close") {
 		t.Errorf("popup missing parts:\n%s", view)
 	}
 
-	// From Start: up to Delay and → steps it; up past Timeout, Parallel and
-	// Random to UDP, and space switches it on.
-	m = send(m, key("up"), key("right"), key("up"), key("up"), key("up"), key("up"), key(" "))
-	if !m.scanForm.set.UDP || m.scanForm.set.DelayMS != 1 {
+	// From Start: up to Banners and space switches it on; up to Delay and →
+	// steps it; up past Timeout, Parallel and Random to UDP, and space
+	// switches it on.
+	m = send(m, key("up"), key(" "), key("up"), key("right"), key("up"), key("up"), key("up"), key("up"), key(" "))
+	if !m.scanForm.set.UDP || m.scanForm.set.DelayMS != 1 || !m.scanForm.set.Banners {
 		t.Fatalf("space on UDP should switch it on and → on Delay step it, got %+v", m.scanForm.set)
 	}
 	m = send(m, key(" ")) // back off: loopback UDP needs no testing here

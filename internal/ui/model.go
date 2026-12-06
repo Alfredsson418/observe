@@ -13,6 +13,7 @@ import (
 	"github.com/Alfredsson418/observe/internal/filter"
 	"github.com/Alfredsson418/observe/internal/packet"
 	"github.com/Alfredsson418/observe/internal/pcapfile"
+	"github.com/Alfredsson418/observe/internal/scan"
 	"github.com/Alfredsson418/observe/internal/ui/widget"
 )
 
@@ -36,6 +37,7 @@ const (
 	modeNames                     // the DNS tab replaces the list
 	modeMap                       // the Map tab replaces the list
 	modeScan                      // the scan popup is open over the Map tab
+	modeHost                      // the host popup is open over the Map tab
 )
 
 // Model is the whole UI state: the packet list, the detail pane, the view
@@ -138,11 +140,21 @@ type Model struct {
 	mapPlot    widget.Graph
 	mapService int
 
+	// The host popup: the map node it is about (by key), and its picked
+	// row.
+	hostKey    string
+	hostCursor int
+
 	// Port scans from the Map tab: the scan popup, the last scan of each
 	// host by address, and the one running (nil if none).
 	scanForm scanForm
 	scans    map[string]*scanRun
 	scanning *scanRun
+
+	// Finding quiet hosts: the last sweep (nil if none), and whether f was
+	// just pressed once, so the next f starts one.
+	sweep      *scan.Sweep
+	sweepArmed bool
 
 	// The DNS tab: its list, and the name (with its type) on each of the
 	// list's rows.
@@ -285,6 +297,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.src.Stop()
 		m.stopCache()
 		m.stopScan()
+		m.stopSweep()
 		return m, tea.Quit
 	}
 	switch m.mode {
@@ -310,6 +323,8 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.handleMapKey(msg)
 	case modeScan:
 		return m.handleScanKey(msg)
+	case modeHost:
+		return m.handleHostKey(msg)
 	}
 	m.notice = ""
 

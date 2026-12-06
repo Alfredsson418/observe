@@ -71,6 +71,9 @@ var enterKey = tea.KeyMsg{Type: tea.KeyEnter}
 // next model and command.
 func (m Model) click(x, y int) (tea.Model, tea.Cmd) {
 	tabs := m.tabs()
+	if m.mode == modeHost {
+		return m.clickHost(x, y)
+	}
 	if !slices.Contains(tabs, m.mode) {
 		return m, nil
 	}

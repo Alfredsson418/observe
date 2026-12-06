@@ -65,6 +65,14 @@
   //   timeout_ms  how long a probe waits for an answer, 50 to 60000
   //   delay_ms    the least time between starting two probes, 0 to 60000;
   //               slows a scan down so it doesn't flood the host
+  //   banners     read the first line an open TCP port sends by itself
+  //               (SSH, SMTP and FTP say what software they run), waiting
+  //               up to timeout_ms; observe never sends a request
+  //
+  // Finding quiet hosts (f on the Map tab) asks every address of the local
+  // network over ARP, one after another:
+  //
+  //   sweep_delay_ms  the least time between two requests, 0 to 60000
   "scan": {
     "ports": "1-1024",
     "tcp": true,
@@ -72,7 +80,9 @@
     "random": true,
     "parallel": 100,
     "timeout_ms": 1000,
-    "delay_ms": 0
+    "delay_ms": 0,
+    "banners": false,
+    "sweep_delay_ms": 10
   },
 
   // Colour rows at all. The same as the "Colour rows" switch in the popup.

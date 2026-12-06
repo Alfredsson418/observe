@@ -2,6 +2,7 @@ package ui
 
 import (
 	"net"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -18,6 +19,9 @@ type fakeSource struct {
 	file         bool
 	procs        bool
 	nets         []*net.IPNet
+	mac          net.HardwareAddr
+	written      [][]byte // frames WritePacket was given
+	mu           sync.Mutex
 	err          error
 
 	once  sync.Once
@@ -63,6 +67,24 @@ func (f *fakeSource) HasProcesses() bool { return f.procs }
 
 // Networks returns the interface address ranges the test set, nil if none.
 func (f *fakeSource) Networks() []*net.IPNet { return f.nets }
+
+// HardwareAddr returns the MAC address the test set, nil if none.
+func (f *fakeSource) HardwareAddr() net.HardwareAddr { return f.mac }
+
+// WritePacket records frame data instead of sending it.
+func (f *fakeSource) WritePacket(data []byte) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.written = append(f.written, data)
+	return nil
+}
+
+// sent returns the frames WritePacket was given so far.
+func (f *fakeSource) sent() [][]byte {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.written)
+}
 
 // fakeOpener returns an Opener that opens fake live captures, recording each
 // one in *opened.

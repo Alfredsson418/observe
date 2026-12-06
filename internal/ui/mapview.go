@@ -41,14 +41,23 @@ type mapNode struct {
 // between them, their places, the gateway's MAC address, the services each
 // host offers and uses, and how many local hosts didn't fit.
 type netMap struct {
-	nodes   []mapNode
-	links   [][2]int
-	pos     []widget.Point
-	gateway string
-	offered map[string]map[string]*service
-	used    map[string]map[string]*service
-	hidden  int
-	noMACs  bool // no host was seen with a MAC address: the capture has no Ethernet
+	nodes    []mapNode
+	links    [][2]int
+	external []bool // per link: traffic leaves the local network over it
+	frames   []mapFrame
+	pos      []widget.Point
+	gateway  string
+	offered  map[string]map[string]*service
+	used     map[string]map[string]*service
+	hidden   int
+	noMACs   bool // no host was seen with a MAC address: the capture has no Ethernet
+}
+
+// mapFrame is a frame drawn around a zone of the map: its top left cell,
+// size in cells, and title.
+type mapFrame struct {
+	x, y, w, h int
+	title      string
 }
 
 // mapPanelWidth returns the width of the panel at the right of the map on
@@ -71,20 +80,22 @@ func (m Model) mapArea() (w, h int) {
 	return max(m.width, 10), max(h-mapPanelLines, 3)
 }
 
-// refreshMap rebuilds the network map from the totals: each host's role,
-// the nodes that fit (at most maxGraphNodes, the quietest local hosts left
-// out first), the links (every local host to the gateway, the gateway to
-// the internet, and hosts that talked directly), their places (kept steady
-// as in the conversations graph), and the services. The picked node stays
-// picked while it is shown; otherwise this machine, or the first node, is.
-// It returns nothing.
+// refreshMap rebuilds the network map from the totals. Each host gets its
+// role; the local hosts that fit (at most maxGraphNodes, the quietest left
+// out first) go in the local network's zone, the busiest remote hosts
+// (mapRemoteNodes) in the internet's zone, with the rest folded into one
+// "internet" node, and the gateway is pinned on the edge between them. The
+// links join every local host to the gateway, the gateway to the remote
+// nodes, and hosts that talked directly; a link is external when traffic
+// leaves the local network over it. Places are kept steady as in the
+// conversations graph, and the picked node stays picked while it is
+// shown. It returns nothing.
 func (m *Model) refreshMap() {
 	gw := m.gatewayMAC()
 	roles := m.roles(gw, m.src.Networks())
 	nm := netMap{gateway: gw, noMACs: true}
 	self := map[string]bool{}
-	var locals []mapNode
-	internet := mapNode{key: internetKey, role: roleRemote}
+	var locals, remotes []mapNode
 	gatewayFound := false
 	for ip, h := range m.hosts {
 		if h.mac != "" || h.arpMAC != "" {
@@ -93,8 +104,7 @@ func (m *Model) refreshMap() {
 		n := mapNode{key: ip, role: roles[ip], host: h, bytes: h.sent + h.recv}
 		switch n.role {
 		case roleRemote:
-			internet.remote = append(internet.remote, h)
-			internet.bytes += n.bytes
+			remotes = append(remotes, n)
 			continue
 		case roleSelf:
 			self[ip] = true
@@ -106,18 +116,24 @@ func (m *Model) refreshMap() {
 	if gw != "" && !gatewayFound {
 		locals = append(locals, mapNode{key: "mac " + gw, role: roleGateway})
 	}
-	slices.SortFunc(locals, func(a, b mapNode) int {
+	busiest := func(a, b mapNode) int {
 		return cmp.Or(cmp.Compare(b.role, a.role), cmp.Compare(b.bytes, a.bytes), cmp.Compare(a.key, b.key))
-	})
-	slices.SortFunc(internet.remote, func(a, b *hostStat) int {
-		return cmp.Or(cmp.Compare(b.sent+b.recv, a.sent+a.recv), cmp.Compare(a.ip, b.ip))
-	})
+	}
+	slices.SortFunc(locals, busiest)
+	slices.SortFunc(remotes, busiest)
 
 	w, h := m.mapArea()
 	room := max(3, w*h/(graphLabelWidth(w)*graphLabelRoom))
-	keep := min(len(locals), maxGraphNodes, room)
-	nm.nodes, nm.hidden = locals[:keep], len(locals)-keep
-	if len(internet.remote) > 0 {
+	keepRemote := min(len(remotes), mapRemoteNodes, max(room/3, 1))
+	keepLocal := min(len(locals), maxGraphNodes, max(room-keepRemote, 1))
+	nm.nodes, nm.hidden = slices.Clone(locals[:keepLocal]), len(locals)-keepLocal
+	nm.nodes = append(nm.nodes, remotes[:keepRemote]...)
+	if rest := remotes[keepRemote:]; len(rest) > 0 {
+		internet := mapNode{key: internetKey, role: roleRemote}
+		for _, r := range rest {
+			internet.remote = append(internet.remote, r.host)
+			internet.bytes += r.bytes
+		}
 		nm.nodes = append(nm.nodes, internet)
 	}
 	index := map[string]int{}
@@ -125,32 +141,49 @@ func (m *Model) refreshMap() {
 		index[n.key] = i
 	}
 	nodeOf := func(ip string) (int, bool) {
+		if i, ok := index[ip]; ok {
+			return i, true
+		}
 		if roles[ip] == roleRemote {
 			i, ok := index[internetKey]
 			return i, ok
 		}
-		i, ok := index[ip]
-		return i, ok
+		return 0, false
 	}
+	outside := func(i int) bool { return nm.nodes[i].role == roleRemote }
 
+	// Which local hosts send traffic out of the local network.
+	goesOut := map[int]bool{}
+	for _, c := range m.convs {
+		a, okA := machineIP(c.a)
+		b, okB := machineIP(c.b)
+		if !okA || !okB {
+			continue
+		}
+		i, okI := nodeOf(a)
+		j, okJ := nodeOf(b)
+		if okI && okJ && outside(i) != outside(j) {
+			goesOut[i], goesOut[j] = true, true
+		}
+	}
 	gwNode := slices.IndexFunc(nm.nodes, func(n mapNode) bool { return n.role == roleGateway })
-	linked := map[[2]int]bool{}
-	link := func(a, b int) {
+	linked := map[[2]int]int{} // link → its index in nm.links
+	link := func(a, b int, external bool) {
 		if a == b || a < 0 || b < 0 {
 			return
 		}
 		l := [2]int{min(a, b), max(a, b)}
-		if !linked[l] {
-			linked[l] = true
-			nm.links = append(nm.links, l)
+		if k, ok := linked[l]; ok {
+			nm.external[k] = nm.external[k] || external
+			return
 		}
+		linked[l] = len(nm.links)
+		nm.links = append(nm.links, l)
+		nm.external = append(nm.external, external)
 	}
-	for i, n := range nm.nodes {
-		switch {
-		case gwNode >= 0 && n.key == internetKey:
-			link(gwNode, i)
-		case gwNode >= 0:
-			link(gwNode, i) // on the same link as the gateway
+	if gwNode >= 0 {
+		for i := range nm.nodes {
+			link(gwNode, i, outside(i) || goesOut[i]) // every local host is on the gateway's link
 		}
 	}
 	for _, c := range m.convs {
@@ -161,31 +194,109 @@ func (m *Model) refreshMap() {
 		}
 		i, okI := nodeOf(a)
 		j, okJ := nodeOf(b)
-		if !okI || !okJ {
-			continue
+		switch {
+		case !okI || !okJ:
+		case outside(i) && outside(j):
+		case outside(i) != outside(j) && gwNode >= 0:
+			// Through the gateway, linked above.
+		default:
+			link(i, j, outside(i) != outside(j))
 		}
-		if gwNode >= 0 && (nm.nodes[i].key == internetKey || nm.nodes[j].key == internetKey) {
-			continue // the internet is reached through the gateway, linked above
-		}
-		link(i, j)
 	}
 	nm.offered, nm.used = m.services(self)
 
+	zoneOf, zones := m.mapZones(&nm, w, h)
 	keys := make([]string, len(nm.nodes))
 	for i, n := range nm.nodes {
 		keys[i] = n.key // the first is this machine when known: roles sort first
 	}
-	nm.pos = m.mapPlot.Place(keys, nm.links, w, h)
+	nm.pos = m.mapPlot.PlaceIn(keys, nm.links, zoneOf, zones, w, h)
 	m.netmap = nm
 }
 
-// mapLabel returns node n's label on the map: "internet", the gateway by MAC address when that is all that is known, and
+// Zones of the map, as mapZones numbers them.
+const (
+	zoneLocal = iota
+	zoneInternet
+	zoneGateway
+)
+
+// mapZones divides the map's drawing, w cells by h, between the local
+// network and the internet, with a frame around each that has nodes, and
+// the gateway pinned on the local network's edge facing the internet. On
+// screens narrower than mapSplitMin both share the whole drawing. It sets
+// nm.frames and returns each node's zone and the zones, as
+// widget.Graph.PlaceIn takes them.
+func (m Model) mapZones(nm *netMap, w, h int) ([]int, []widget.Zone) {
+	zoneOf := make([]int, len(nm.nodes))
+	hasLocal, hasRemote := false, false
+	for i, n := range nm.nodes {
+		switch n.role {
+		case roleRemote:
+			zoneOf[i], hasRemote = zoneInternet, true
+		case roleGateway:
+			zoneOf[i] = zoneGateway
+		default:
+			hasLocal = true
+		}
+	}
+	frameH := max(h-1, 2) // the last line holds the legend
+	split := w
+	if hasRemote && (hasLocal || slices.Contains(zoneOf, zoneGateway)) && w >= mapSplitMin {
+		split = w * mapLocalShare / 100
+		nm.frames = []mapFrame{{0, 0, split, frameH, m.localTitle()}, {split + 1, 0, w - split - 2, frameH, "Internet"}}
+	} else if hasRemote && !hasLocal {
+		nm.frames = []mapFrame{{0, 0, w, frameH, "Internet"}}
+	} else {
+		nm.frames = []mapFrame{{0, 0, w, frameH, m.localTitle()}}
+	}
+	labelW := graphLabelWidth(w)
+	inner := func(x, width int) widget.Zone {
+		x0, x1 := x+labelW/2+1, x+width-2-labelW/2
+		if x1 < x0 {
+			x0, x1 = x+width/2, x+width/2
+		}
+		y0, y1 := 1, max(frameH-2, 1)
+		return widget.Zone{X: float64(x0) / float64(max(w-1, 1)), Y: float64(y0) / float64(max(h-1, 1)),
+			W: float64(x1-x0) / float64(max(w-1, 1)), H: float64(y1-y0) / float64(max(h-1, 1))}
+	}
+	zones := make([]widget.Zone, 3)
+	zones[zoneLocal], zones[zoneInternet] = inner(0, w), inner(0, w)
+	gateway := widget.Zone{X: 0.5, Y: float64(frameH/2) / float64(max(h-1, 1))}
+	if len(nm.frames) == 2 {
+		zones[zoneLocal], zones[zoneInternet] = inner(0, split), inner(split+1, w-split-2)
+		gateway.X = float64(split) / float64(max(w-1, 1))
+	} else if !hasLocal {
+		zones[zoneGateway] = inner(0, w)
+	}
+	if hasLocal || len(nm.frames) == 2 {
+		zones[zoneGateway] = gateway
+	}
+	return zoneOf, zones
+}
+
+// localTitle returns the title of the local network's frame: "Local
+// network" and the capture interface's IPv4 networks, e.g.
+// "192.168.1.0/24".
+func (m Model) localTitle() string {
+	title := "Local network"
+	for _, n := range m.src.Networks() {
+		if ip := n.IP.To4(); ip != nil {
+			ones, _ := n.Mask.Size()
+			title += fmt.Sprintf(" %s/%d", ip.Mask(n.Mask), ones)
+		}
+	}
+	return title
+}
+
+// mapLabel returns node n's label on the map: how many remote hosts the
+// internet node holds, the gateway by MAC address when that is all that is known, and
 // otherwise the host's name when host names are on and one is known, or
 // its address.
 func (m Model) mapLabel(n mapNode) string {
 	switch {
 	case n.key == internetKey:
-		return "internet"
+		return fmt.Sprintf("+%d more hosts", len(n.remote))
 	case n.host == nil:
 		return "gateway " + strings.TrimPrefix(n.key, "mac ")
 	case m.hostnames && n.host.name != "":
@@ -220,8 +331,13 @@ func (m Model) mapDrawing() (*widget.Canvas, []widget.Box) {
 		c.Text((w-runewidth.StringWidth(msg))/2, h/2, msg, c.AddStyle(style.Dim))
 		return c, nil
 	}
+	frame := c.AddStyle(style.MapFrame)
+	for _, f := range nm.frames {
+		c.Frame(f.x, f.y, f.w, f.h, f.title, frame)
+	}
 	look := widget.GraphLook{Label: make([]int, len(nm.nodes)), Picked: c.AddStyle(style.SelectedFocused),
-		Line: make([]int, len(nm.links)), Dim: c.AddStyle(style.ListRule)}
+		Line: make([]int, len(nm.links)), Idle: make([]int, len(nm.links)), Dim: c.AddStyle(style.ListRule), Exact: true}
+	out, outFaint := c.AddStyle(style.MapOut), c.AddStyle(style.MapOutFaint)
 	roleStyle := map[netRole]int{roleSelf: c.AddStyle(style.Live), roleGateway: c.AddStyle(style.Warn),
 		roleLocal: c.AddStyle(style.ListHeader), roleRemote: c.AddStyle(style.ListHeader)}
 	labels := make([]string, len(nm.nodes))
@@ -229,8 +345,15 @@ func (m Model) mapDrawing() (*widget.Canvas, []widget.Box) {
 		labels[i], look.Label[i] = m.mapLabel(n), roleStyle[n.role]
 	}
 	for i := range nm.links {
-		look.Line[i] = -1
+		look.Line[i], look.Idle[i] = -1, look.Dim
+		if nm.external[i] {
+			look.Line[i], look.Idle[i] = out, outFaint
+		}
 	}
+	legend := "── inside   ── out of the network"
+	x := max(w-runewidth.StringWidth(legend)-1, 0)
+	c.Text(x, h-1, "── inside", look.Dim)
+	c.Text(x+12, h-1, "── out of the network", out)
 	return c, widget.DrawGraph(c, nm.pos, nm.links, labels, m.mapPicked(), graphLabelWidth(w), look)
 }
 
@@ -264,6 +387,9 @@ func (m Model) mapPanel(width, n int) []string {
 		lines = append(lines, ansi.Truncate(st(fmt.Sprintf(format, args...)), width, "…"))
 	}
 	head, dim, bad := style.ListHeader.Render, style.Dim.Render, style.Bad.Render
+	if s := m.sweepLine(); s != "" {
+		lines = append(lines, ansi.Truncate(s, width, "…"))
+	}
 	i := m.mapPicked()
 	if i < 0 {
 		add(dim, " %d/%d · ↑/↓ pick a host", 0, len(m.netmap.nodes))
@@ -296,7 +422,7 @@ func (m Model) mapPanel(width, n int) []string {
 			add(plain, " %s", h.ip)
 		}
 		if mac := cmp.Or(h.arpMAC, h.mac); mac != "" && node.role != roleRemote {
-			add(plain, " MAC %s", mac)
+			add(plain, " MAC %s", macText(mac))
 		}
 		add(plain, " sent %s · received %s", humanBytes(h.sent), humanBytes(h.recv))
 		for _, warn := range m.mapWarnings(h) {
@@ -418,6 +544,10 @@ func (m Model) openMap() (tea.Model, tea.Cmd) {
 // the next model and command.
 func (m Model) handleMapKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	m.notice = ""
+	if msg.String() == "f" {
+		return m.sweepKey(), nil
+	}
+	m.sweepArmed = false
 	if next, cmd, ok := m.tableKey(msg.String()); ok {
 		return next, cmd
 	}
@@ -436,7 +566,10 @@ func (m Model) handleMapKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.mapService = ((m.mapService+step)%k + k) % k
 		return m, nil
 	case "enter":
-		return m.showMapNode()
+		if m.mapServicePicked() != nil {
+			return m.showMapNode()
+		}
+		return m.openHost()
 	case "p":
 		return m.openScan()
 	case "x":
@@ -452,43 +585,24 @@ func (m Model) handleMapKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// showMapNode sets the display filter to the picked node's traffic: a
-// host's address (and the port of the service picked with tab), or for
-// the internet (and a gateway known only by MAC) everything through the
-// gateway's MAC address. It goes back to the packet
-// list, or says why it can't. It returns the updated model.
+// showMapNode sets the display filter to the service picked with tab on
+// the picked host and goes back to the packet list, or says why it can't.
+// It returns the updated model.
 func (m Model) showMapNode() (tea.Model, tea.Cmd) {
-	i := m.mapPicked()
-	if i < 0 {
+	i, s := m.mapPicked(), m.mapServicePicked()
+	if i < 0 || s == nil {
 		return m, nil
 	}
 	node := m.netmap.nodes[i]
-	expr, what := "", m.mapLabel(node)
-	switch s := m.mapServicePicked(); {
-	case s != nil:
-		expr = fmt.Sprintf("host %s and %s port %d", node.host.ip, strings.ToLower(s.transport), s.port)
-		what += " " + s.text()
-	case node.host != nil:
-		expr = "host " + node.host.ip
-	case m.netmap.gateway != "":
-		expr = "ether host " + m.netmap.gateway
-	}
-	f, err := m.compileFilter(expr)
-	if expr == "" || err != nil || f == nil {
-		m.notice, m.noticeErr = "can't filter for "+what+" · esc packets", true
-		return m, nil
-	}
-	m.mode = modeNormal
-	m.applyFilter(f)
-	m.notice, m.noticeErr = fmt.Sprintf("showing %d packets of %s · / to change", len(m.shown), what), false
-	return m, nil
+	return m.showFilter(fmt.Sprintf("host %s and %s port %d", node.host.ip, strings.ToLower(s.transport), s.port),
+		m.mapLabel(node)+" "+s.text())
 }
 
 // mapHelp returns the Map tab's key help, fitted to the width.
 func (m Model) mapHelp() string {
-	items := []widget.HelpItem{{Text: "p scan ports", Priority: 1}, {Text: "tab service", Priority: 2}}
+	items := []widget.HelpItem{{Text: "p scan ports", Priority: 1}, {Text: "f find hosts", Priority: 2}, {Text: "tab service", Priority: 3}}
 	if m.scanning.running() {
 		items = append([]widget.HelpItem{{Text: "x stop scan", Priority: 1}}, items...)
 	}
-	return m.tableHelp("show its traffic", items...)
+	return m.tableHelp("details", items...)
 }

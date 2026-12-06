@@ -52,9 +52,13 @@ Conversations graph (`v`), Map:
 | `↑`/`↓` (`k`/`j`) | pick the next or previous host |
 | `g`/`G` (`Home`/`End`) | pick the first or last |
 | `v` | Conversations: switch between table and graph |
+| `enter` | Map: open the host popup (see [tabs.md](tabs.md#host-popup)) |
 | `tab`/`shift+tab` (`l`/`h`) | Map: step through the picked host's services |
 | `p` | Map: scan the picked host's ports (see [tabs.md](tabs.md#port-scan)) |
 | `x` | Map: stop the scan |
+| `f` | Map: find quiet hosts (press twice; again to stop) |
+
+Host popup: `↑`/`↓` pick a row, `enter` runs it, `esc` closes.
 
 Scan popup: `↑`/`↓` move, `space` toggles, `←`/`→` change a number,
 `enter` starts, `esc` closes.
