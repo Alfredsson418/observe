@@ -1,4 +1,4 @@
-<h3 align="center">observe is a lightweight packet capturing tool written in Rust.</h3>
+<h3 align="center">observe is a lightweight terminal UI packet capturing tool written in Go.</h3>
 
 <br>
 
@@ -14,19 +14,43 @@
 <h1>Getting started</h1>
 <h2>Compiling from source</h2>
 
+Requires Go 1.22+ and libpcap (bundled with macOS; `libpcap-dev` on Debian/Ubuntu).
+
 ```
-cargo build
+go build -o observe .
 ```
 
 <h2>Usage</h2>
 
 ```
-Usage:
-observe [options]
+Usage: observe [options] [filter expression]
 
-Example:
-observe -i lo 
+  -i string   interface to capture on (default: first non-loopback interface)
+  -f string   BPF filter, e.g. "tcp port 443" (may also be given as trailing arguments)
+  -r string   read packets from a pcap/pcapng file instead of capturing live
+  -l          list available interfaces and exit
+  -s int      snapshot length: max bytes captured per packet (default 65535)
+
+Examples:
+  sudo observe -i en0
+  sudo observe -i lo0 tcp port 8080
+  observe -r capture.pcap
 ```
+
+Live capture needs root, or on macOS Wireshark's ChmodBPF helper.
+
+<h2>Keys</h2>
+
+| Key | Action |
+| --- | --- |
+| `↑`/`↓`, `j`/`k`, `PgUp`/`PgDn` | select packet |
+| `enter` | toggle the detail pane |
+| `x` | switch the detail pane between layers and hex dump |
+| `tab` | move focus between the list and the detail pane |
+| `space` | pause / resume (packets keep buffering while paused) |
+| `f` | toggle following the newest packet |
+| `c` | clear the list |
+| `q` | quit |
 
 
 <h2>Filter</h2>
