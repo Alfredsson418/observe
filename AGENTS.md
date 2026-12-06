@@ -16,6 +16,11 @@ go mod tidy               # after adding or removing imports
 
 Run all of `gofmt -l .`, `go vet ./...` and `go test ./...` before calling a
 change done.
+CI (`.github/workflows/ci.yml`) runs the same checks, the tests with
+`-race`, the build and a `go mod tidy` check on Linux and macOS for every
+push to main and every pull request.
+
+Planned work (new tabs, with how they fit the code) is in `ROADMAP.md`.
 
 ## Layout
 
