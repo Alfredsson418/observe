@@ -26,6 +26,7 @@ internal/capture/
   decode.go                 summarize() fills list columns; Details()/Hex() for the detail pane
   services.go               port → name via /etc/services, with Overrides taking priority
   save.go                   WritePcap: save packets to a new pcap file (never overwrites)
+  filter.go                 DisplayFilter: BPF matched against held packets (nil matches all)
 internal/ui/
   model.go                  packet view: table, detail viewport, status bar, keys, stop/save/back; Start()
   setup.go                  setup screen: pick interface + filter, then hands over to the packet view
@@ -47,7 +48,12 @@ start a capture through `ui.Start`, and both choose the default interface with
 2. The UI never blocks on that channel. A `tickMsg` every 100 ms drains up to
    `maxPerTick` packets and appends them in one batch. Keep it that way: sending
    a tea message per packet freezes the UI on busy interfaces.
-3. The UI keeps at most `maxPackets` packets. `Packet.Data` keeps the raw bytes,
+3. The display filter never discards anything. `packets` and `rows` hold
+   everything; `shown` (indexes into `packets`) and `shownRows` hold what passes
+   the filter, and are what the table displays. The table cursor indexes
+   `shownRows`, so always go through `selected()` to get a packet. Any code that
+   adds, drops or clears packets must update `shown`/`shownRows` too.
+4. The UI keeps at most `maxPackets` packets. `Packet.Data` keeps the raw bytes,
    so `Details()` and `Hex()` decode on demand, only for the selected packet.
 
 ## Conventions

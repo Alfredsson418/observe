@@ -3,6 +3,7 @@ package ui
 
 import (
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -42,6 +43,7 @@ const (
 	modeNormal  mode = iota // keys control the list; bottom line shows help
 	modeSave                // typing a file name to save to
 	modeConfirm             // asking what to do with unsaved packets
+	modeFilter              // typing a display filter
 )
 
 // leaveAction is what to do once the user has dealt with unsaved packets.
@@ -60,9 +62,17 @@ type Model struct {
 	in  <-chan capture.Packet
 
 	packets []capture.Packet
-	rows    []table.Row
+	rows    []table.Row      // one per packet, in the same order
 	pending []capture.Packet // held back while paused
 	start   time.Time
+
+	// The display filter hides rows without discarding packets. shown holds
+	// the indexes into packets that pass it, and shownRows their rows, which
+	// is what the table displays. The table cursor indexes shownRows.
+	filter    *capture.DisplayFilter
+	filterErr string // why the expression being typed doesn't compile
+	shown     []int
+	shownRows []table.Row
 
 	table  table.Model
 	detail viewport.Model
@@ -163,8 +173,8 @@ func columns(width int) []table.Column {
 }
 
 // Update implements tea.Model. It handles msg, which is a window resize, a
-// tick, the result of a save or a key press; anything else goes to the file
-// name field while it is open. It returns the next model, which is the setup
+// tick, the result of a save or a key press; anything else goes to the text
+// field (file name or display filter) while one is open. It returns the next model, which is the setup
 // screen after going back, and the next command to run, if any.
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
@@ -184,7 +194,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyMsg:
 		return m.handleKey(msg)
 	}
-	if m.mode == modeSave {
+	if m.mode == modeSave || m.mode == modeFilter {
 		var cmd tea.Cmd
 		m.input, cmd = m.input.Update(msg) // cursor blink
 		return m, cmd
@@ -193,8 +203,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 // handleKey applies key press msg. ctrl+c always quits at once. While the
-// save prompt or the unsaved-packets question is showing, keys go there.
-// Otherwise global keys (quit, back, stop, save, pause, toggles, clear) are
+// save prompt, the display filter field or the unsaved-packets question is
+// showing, keys go there. Otherwise global keys (quit, back, stop, save,
+// filter, pause, toggles, clear) are
 // handled here; other keys go to the detail pane when it has focus, and
 // otherwise to the table, where moving up turns following off and reaching
 // the last row turns it back on. Any key clears the last notice. It returns
@@ -210,10 +221,14 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.handleSaveKey(msg)
 	case modeConfirm:
 		return m.handleConfirmKey(msg)
+	case modeFilter:
+		return m.handleFilterKey(msg)
 	}
 	m.notice = ""
 
 	switch msg.String() {
+	case "/":
+		return m.openFilter()
 	case "q":
 		return m.leave(quit)
 	case "b":
@@ -261,6 +276,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case "c":
 		m.packets, m.rows, m.pending = nil, nil, nil
+		m.shown, m.shownRows = nil, nil
 		m.total, m.bytes = 0, 0
 		m.savedReceived = m.received // nothing left unsaved
 		m.counts = map[string]int{}
@@ -290,7 +306,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.follow = false
 	}
 	m.table, cmd = m.table.Update(msg)
-	if m.table.Cursor() >= len(m.rows)-1 && len(m.rows) > 0 {
+	if m.table.Cursor() >= len(m.shownRows)-1 && len(m.shownRows) > 0 {
 		m.follow = true
 	}
 	m.refreshDetail(false)
@@ -483,10 +499,11 @@ loop:
 	m.appendPackets(batch)
 }
 
-// appendPackets adds the packets in batch to the list and the counters, then
-// drops the oldest packets beyond maxPackets. The cursor jumps to the newest
-// packet when following, and otherwise stays on the same packet. An empty
-// batch does nothing. It returns nothing.
+// appendPackets adds the packets in batch to the list and the counters, and
+// to the table when they pass the display filter, then drops the oldest
+// packets beyond maxPackets. The cursor jumps to the newest shown packet when
+// following, and otherwise stays on the same packet. An empty batch does
+// nothing. It returns nothing.
 func (m *Model) appendPackets(batch []capture.Packet) {
 	if len(batch) == 0 {
 		return
@@ -499,22 +516,35 @@ func (m *Model) appendPackets(batch []capture.Packet) {
 		m.total++
 		m.bytes += p.Length
 		m.counts[category(p)]++
-		m.packets = append(m.packets, p)
-		m.rows = append(m.rows, table.Row{
+		row := table.Row{
 			fmt.Sprint(p.No),
 			fmt.Sprintf("%.6f", p.Time.Sub(m.start).Seconds()),
 			p.Src, p.Dst, p.Proto,
 			fmt.Sprint(p.Length),
 			p.Info,
-		})
+		}
+		m.packets = append(m.packets, p)
+		m.rows = append(m.rows, row)
+		if m.filter.Match(p) {
+			m.shown = append(m.shown, len(m.packets)-1)
+			m.shownRows = append(m.shownRows, row)
+		}
 	}
 	if over := len(m.packets) - maxPackets; over > 0 {
 		// Copy so the dropped prefix can be garbage collected.
 		m.packets = append([]capture.Packet(nil), m.packets[over:]...)
 		m.rows = append([]table.Row(nil), m.rows[over:]...)
-		cursor = max(cursor-over, 0)
+		// Forget shown entries for dropped packets and shift the rest down.
+		gone, _ := slices.BinarySearch(m.shown, over)
+		shown := make([]int, 0, len(m.shown)-gone)
+		for _, i := range m.shown[gone:] {
+			shown = append(shown, i-over)
+		}
+		m.shown = shown
+		m.shownRows = append([]table.Row(nil), m.shownRows[gone:]...)
+		cursor = max(cursor-gone, 0)
 	}
-	m.table.SetRows(m.rows)
+	m.table.SetRows(m.shownRows)
 	if m.follow {
 		m.table.GotoBottom()
 	} else {
@@ -539,13 +569,94 @@ func category(p capture.Packet) string {
 }
 
 // selected returns the packet under the table cursor and true, or a zero
-// Packet and false if the list is empty.
+// Packet and false if no packet is shown.
 func (m *Model) selected() (capture.Packet, bool) {
 	i := m.table.Cursor()
-	if i < 0 || i >= len(m.packets) {
+	if i < 0 || i >= len(m.shown) {
 		return capture.Packet{}, false
 	}
-	return m.packets[i], true
+	return m.packets[m.shown[i]], true
+}
+
+// openFilter opens the display filter field, filled in with the current
+// filter. It returns the updated model and the command that starts the
+// field's cursor blinking.
+func (m Model) openFilter() (tea.Model, tea.Cmd) {
+	m.mode, m.filterErr = modeFilter, ""
+	m.input.SetValue(m.filter.String())
+	m.input.CursorEnd()
+	return m, m.input.Focus()
+}
+
+// handleFilterKey edits the display filter with key press msg, checking the
+// expression after every change so mistakes show while typing. Enter applies
+// a valid expression (empty shows everything) and closes the field; an
+// invalid one keeps the field open with the error. Esc closes the field and
+// keeps the old filter. It returns the next model and command.
+func (m Model) handleFilterKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case "enter":
+		f, err := capture.NewDisplayFilter(m.input.Value(), m.src.LinkType())
+		if err != nil {
+			m.filterErr = err.Error()
+			return m, nil
+		}
+		m.mode, m.filterErr = modeNormal, ""
+		m.input.Blur()
+		m.applyFilter(f)
+		if f == nil {
+			m.notice = "display filter cleared"
+		} else {
+			m.notice = fmt.Sprintf("showing %d of %d packets", len(m.shown), len(m.packets))
+		}
+		m.noticeErr = false
+		return m, nil
+	case "esc":
+		m.mode, m.filterErr = modeNormal, ""
+		m.input.Blur()
+		return m, nil
+	}
+	var cmd tea.Cmd
+	m.input, cmd = m.input.Update(msg)
+	m.filterErr = ""
+	if _, err := capture.NewDisplayFilter(m.input.Value(), m.src.LinkType()); err != nil {
+		m.filterErr = err.Error()
+	}
+	return m, cmd
+}
+
+// applyFilter makes f the display filter (nil shows everything) and rebuilds
+// the table from all held packets; nothing is discarded. When following, the
+// cursor goes to the newest shown packet. Otherwise it stays on the packet
+// it was on if that is still shown, or else moves to the next shown packet
+// after it (or the last one). It returns nothing.
+func (m *Model) applyFilter(f *capture.DisplayFilter) {
+	prev, hadSelection := m.selected()
+	m.filter = f
+	m.shown, m.shownRows = nil, nil
+	for i, p := range m.packets {
+		if f.Match(p) {
+			m.shown = append(m.shown, i)
+			m.shownRows = append(m.shownRows, m.rows[i])
+		}
+	}
+	m.table.SetRows(m.shownRows)
+	switch {
+	case m.follow:
+		m.table.GotoBottom()
+	case hadSelection:
+		at := len(m.shown) - 1
+		for j, i := range m.shown {
+			if m.packets[i].No >= prev.No {
+				at = j
+				break
+			}
+		}
+		m.table.SetCursor(max(at, 0))
+	default:
+		m.table.SetCursor(0)
+	}
+	m.refreshDetail(false)
 }
 
 // refreshDetail shows the selected packet in the detail pane, as layers or
@@ -600,8 +711,9 @@ var (
 	boxFocus   = boxStyle.BorderForeground(lipgloss.Color("62"))
 )
 
-// View implements tea.Model. It returns the whole screen: title line, packet
-// table, detail pane when open, status line and help line. Before the first
+// View implements tea.Model. It returns the whole screen: title line (with
+// the source, capture filter and any display filter), packet table, detail
+// pane when open, status line and bottom line. Before the first
 // window size arrives it returns a placeholder.
 func (m Model) View() string {
 	if m.width == 0 {
@@ -613,12 +725,18 @@ func (m Model) View() string {
 	if filter == "" {
 		filter = "none"
 	}
-	what := "interface"
+	source := "interface " + m.src.Interface
 	if m.src.File {
-		what = "file"
+		source = "file " + filepath.Base(m.src.Interface)
 	}
-	b.WriteString(titleStyle.Render("observe") + " " +
-		dim.Render(fmt.Sprintf("%s %s · filter %s", what, m.src.Interface, filter)) + "\n")
+	// The display filter goes first: it hides rows, so it must never be the
+	// part that gets cut off on a narrow screen.
+	title := titleStyle.Render("observe") + " "
+	if m.filter != nil {
+		title += warn.Render("display filter "+m.filter.String()) + dim.Render(" · ")
+	}
+	title += dim.Render(fmt.Sprintf("%s · capture filter %s", source, filter))
+	b.WriteString(lipgloss.NewStyle().MaxWidth(m.width).Render(title) + "\n")
 
 	b.WriteString(m.table.View() + "\n")
 
@@ -636,13 +754,25 @@ func (m Model) View() string {
 }
 
 // bottomLine returns the last line of the screen, cut to the terminal width:
-// the file name field while saving, the unsaved-packets question while
-// confirming, otherwise the latest notice if there is one, or the key help.
+// the file name field while saving (saying that hidden packets are saved too
+// when a display filter is set), the display filter field (with the
+// error if the expression doesn't compile) while filtering, the
+// unsaved-packets question while confirming, otherwise the latest notice if
+// there is one, or the key help.
 func (m Model) bottomLine() string {
 	var line string
 	switch {
 	case m.mode == modeSave:
-		line = live.Render("Save as ") + m.input.View() + dim.Render("  enter save · esc cancel")
+		label := "Save as "
+		if m.filter != nil {
+			label = fmt.Sprintf("Save all %d packets, hidden ones too, as ", len(m.packets)+len(m.pending))
+		}
+		line = live.Render(label) + m.input.View() + dim.Render("  enter save · esc cancel")
+	case m.mode == modeFilter && m.filterErr != "":
+		line = live.Render("Display filter ") + m.input.View() + bad.Render("  ✗ "+m.filterErr)
+	case m.mode == modeFilter:
+		line = live.Render("Display filter ") + m.input.View() +
+			dim.Render("  enter apply · esc cancel · empty shows all")
 	case m.mode == modeConfirm:
 		what := "quitting"
 		if m.after == goBack {
@@ -665,8 +795,10 @@ func (m Model) bottomLine() string {
 
 // statusLine returns the styled status line: the capture state (live,
 // paused, stopped by an error, stopped by the user, or end of file; STOPPED
-// shows as soon as the user presses s), whether the list
-// is following, and the packet, byte and per-protocol counts.
+// shows as soon as the user presses s), whether the list is following, how
+// many held packets the display filter lets through (only while one is set),
+// and the packet, byte and per-protocol counts of everything captured. It is
+// cut to the terminal width.
 func (m Model) statusLine() string {
 	var state string
 	switch {
@@ -686,10 +818,14 @@ func (m Model) statusLine() string {
 	if m.follow {
 		state += dim.Render(" · following")
 	}
+	shown := ""
+	if m.filter != nil {
+		shown = warn.Render(fmt.Sprintf("showing %d of %d", len(m.shown), len(m.packets))) + "  "
+	}
 	stats := fmt.Sprintf("packets %d · %s · TCP %d · UDP %d · ICMP %d · ARP %d · other %d",
 		m.total, humanBytes(m.bytes),
 		m.counts["TCP"], m.counts["UDP"], m.counts["ICMP"], m.counts["ARP"], m.counts["Other"])
-	return state + "  " + stats
+	return lipgloss.NewStyle().MaxWidth(m.width).Render(state + "  " + shown + stats)
 }
 
 // helpLine returns the key help for whichever part of the screen has focus,
@@ -698,7 +834,7 @@ func (m Model) helpLine() string {
 	if m.focusDetail {
 		return "↑/↓ scroll · tab back to list · x hex/layers · esc close · q quit"
 	}
-	help := "↑/↓ select · enter details · space pause · s stop · w save · f follow · c clear · x hex · tab focus details"
+	help := "↑/↓ select · enter details · / filter · space pause · s stop · w save · f follow · c clear · x hex · tab focus details"
 	if m.back != nil {
 		help += " · b setup"
 	}

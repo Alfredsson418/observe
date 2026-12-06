@@ -145,7 +145,7 @@ func TestSetupStartsCapture(t *testing.T) {
 	if cmd == nil {
 		t.Fatal("packet view should return its tick command")
 	}
-	if pv.width != 100 || !strings.Contains(pv.View(), "file "+path) {
+	if pv.width != 100 || pv.src.Interface != path || !strings.Contains(pv.View(), "file empty.pcap") {
 		t.Fatalf("packet view not sized or not showing the source:\n%s", pv.View())
 	}
 	pv.src.Stop()

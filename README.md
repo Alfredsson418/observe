@@ -65,6 +65,7 @@ Packet view:
 | --- | --- |
 | `↑`/`↓`, `j`/`k`, `PgUp`/`PgDn` | select packet |
 | `enter` | toggle the detail pane |
+| `/` | set the display filter (see below) |
 | `x` | switch the detail pane between layers and hex dump |
 | `tab` | move focus between the list and the detail pane |
 | `space` | pause / resume (packets keep buffering while paused) |
@@ -85,8 +86,19 @@ are saved, which is at most the newest 20,000. When observe runs with `sudo`,
 the saved file is owned by root.
 
 
-<h2>Filter</h2>
-The filter syntax is based upon <a src="https://biot.com/capstats/bpf.html">Berkeley Packet Filter (BPF) syntax</a>
+<h2>Filters</h2>
+
+Both filters use <a href="https://biot.com/capstats/bpf.html">Berkeley Packet Filter (BPF) syntax</a>,
+e.g. `udp port 53`, `host 10.0.0.1`, `tcp and not port 22`.
+
+- **Capture filter** (`-f`, trailing arguments, or the setup screen) decides which
+  packets are captured at all. Packets it rejects are never seen.
+- **Display filter** (`/` in the packet view) only hides rows. Every packet is
+  kept, and changing or clearing the filter brings hidden packets back. It also
+  applies to packets that arrive later. The expression is checked as you type;
+  an empty filter shows everything. While a display filter is set, the title bar
+  shows it and the status line says how many packets are shown. The counters and
+  saving (`w`) still cover all packets, hidden ones included.
 <!--
 <h1>Want to contribute to the project?</h1>
 <p>Read about contribution to this project over at <a href="CONTRIBUTING.md">CONTRIBUTING.md</a></p>

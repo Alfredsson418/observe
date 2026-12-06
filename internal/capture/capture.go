@@ -37,9 +37,14 @@ type Source struct {
 	File      bool
 
 	handle *pcap.Handle
+	link   layers.LinkType
 	done   chan struct{}
 	err    error
 }
+
+// LinkType returns the link-layer type of the packets this source produces,
+// such as Ethernet, which display filters must be compiled for.
+func (s *Source) LinkType() layers.LinkType { return s.link }
 
 // OpenFile opens the pcap or pcapng file at path for reading. If filter is
 // not empty, it is applied as a BPF filter so only matching packets are read.
@@ -56,7 +61,7 @@ func OpenFile(path, filter string) (*Source, error) {
 			return nil, fmt.Errorf("invalid filter %q: %w", filter, err)
 		}
 	}
-	return &Source{Interface: path, Filter: filter, File: true, handle: h, done: make(chan struct{})}, nil
+	return &Source{Interface: path, Filter: filter, File: true, handle: h, link: h.LinkType(), done: make(chan struct{})}, nil
 }
 
 // Open starts a live, promiscuous capture on the interface named iface.
@@ -84,7 +89,7 @@ func Open(iface, filter string, snaplen int) (*Source, error) {
 			return nil, fmt.Errorf("invalid filter %q: %w", filter, err)
 		}
 	}
-	return &Source{Interface: iface, Filter: filter, handle: h, done: make(chan struct{})}, nil
+	return &Source{Interface: iface, Filter: filter, handle: h, link: h.LinkType(), done: make(chan struct{})}, nil
 }
 
 // Run reads packets and sends each one, summarized, to out. It blocks until
@@ -95,7 +100,7 @@ func (s *Source) Run(out chan<- Packet) {
 	defer close(out)
 	defer s.handle.Close()
 
-	link := s.handle.LinkType()
+	link := s.link
 	n := 0
 	for {
 		select {
