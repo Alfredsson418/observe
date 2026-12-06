@@ -26,7 +26,9 @@ internal/capture/
   decode.go                 summarize() fills list columns; Details()/Hex() for the detail pane
   globals.go                fixed values: snapshot lengths, read timeout, services path
   services.go               PortNames: port → name from overrides, then /etc/services
-  save.go                   WritePcap: save packets to a new pcap file (never overwrites)
+  save.go                   Save: packets to a new file (never overwrites); .pcap/.cap classic, else pcapng
+  hosts.go                  hostTable: names IPs from DNS answers and TLS SNI (serverName)
+  pcapng.go                 pcapng writer with process comments; readProcesses reads them back
   filter.go                 DisplayFilter: a filter matched against held packets (nil matches all)
   expr.go                   filter syntax: BPF plus "process NAME" and "pid N"; kernel() splits off plain BPF
 internal/procs/
@@ -44,6 +46,8 @@ internal/ui/
   leave.go                  quitting, going back, the save prompt and unsaved-packets question
   filter.go                 the display filter typed with /
   packetlist.go             the scrolling packet list, with rows coloured by capture.Class
+  procview.go               the process view (p): traffic per program, enter filters to it
+  mouse.go                  scrollWheel: the mouse wheel as arrow keys
   options.go                the analysis options popup (o) and overlay() for drawing it on top
   prefs.go                  Prefs (settings + file path, shared by pointer); saves popup changes
   setup.go                  setup screen: pick interface + filter, then hands over to the packet view
@@ -88,6 +92,12 @@ own file, like `filter.go` or `leave.go`.
    adds, drops or clears packets must update `shown`/`shownRows` too.
 4. The UI keeps at most `maxPackets` packets. `Packet.Data` keeps the raw bytes,
    so `Details()` and `Hex()` decode on demand, only for the selected packet.
+5. `Run` also tags each packet with its process (live: `ProcessFinder`; file:
+   the pcapng comments `readProcesses` found, by packet index in the file)
+   and its host names (`hostTable.observe`, which runs before the
+   userspace filter so dropped packets still teach names). File processes are matched by index, so
+   when a file has them the whole filter runs in userspace: a kernel BPF
+   filter would skip packets and shift the indexes.
 
 ## Conventions
 

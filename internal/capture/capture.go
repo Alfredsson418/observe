@@ -18,28 +18,33 @@ import (
 
 // Packet is one captured frame plus the summary fields shown in the list.
 type Packet struct {
-	No        int
-	Time      time.Time
-	Length    int // length on the wire
-	Src       string
-	Dst       string
-	Proto     string // most specific protocol name, e.g. "DNS" or "SSH"
-	Transport string // "TCP", "UDP", or "" for neither
-	SrcPort   uint16 // TCP/UDP source port; 0 for other packets
-	DstPort   uint16 // TCP/UDP destination port; 0 for other packets
-	Process   string // name of the local process that sent or receives it; "" if unknown
-	PID       int    // that process's id; 0 if unknown
-	Class     Class  // what kind of traffic this is, for colouring
-	Info      string
-	Data      []byte // captured bytes (may be shorter than Length)
-	LinkType  layers.LinkType
+	No         int
+	Time       time.Time
+	Length     int // length on the wire
+	Src        string
+	Dst        string
+	Proto      string // most specific protocol name, e.g. "DNS" or "SSH"
+	Transport  string // "TCP", "UDP", or "" for neither
+	SrcPort    uint16 // TCP/UDP source port; 0 for other packets
+	DstPort    uint16 // TCP/UDP destination port; 0 for other packets
+	Process    string // name of the local process that sent or receives it; "" if unknown
+	PID        int    // that process's id; 0 if unknown
+	Sent       bool   // true if Process sent the packet, false if it receives it
+	SrcHost    string // name learned for the source address (DNS, TLS); "" if none
+	DstHost    string // name learned for the destination address; "" if none
+	ServerName string // server name a TLS Client Hello asks for; "" otherwise
+	Class      Class  // what kind of traffic this is, for colouring
+	Info       string
+	Data       []byte // captured bytes (may be shorter than Length)
+	LinkType   layers.LinkType
 }
 
 // ProcessFinder finds the process on this machine at either end of a TCP
-// or UDP packet: the sender if src is local, otherwise the receiver. It
-// returns "" and 0 if there is none. procs.Watcher is one.
+// or UDP packet: the sender if src is local, otherwise the receiver; sent
+// says which. It returns "", 0 and false if there is none. procs.Watcher is
+// one.
 type ProcessFinder interface {
-	Process(transport string, src net.IP, srcPort uint16, dst net.IP, dstPort uint16) (name string, pid int)
+	Process(transport string, src net.IP, srcPort uint16, dst net.IP, dstPort uint16) (name string, pid int, sent bool)
 }
 
 // Options are the settings for opening a capture. The zero value works.
@@ -56,7 +61,9 @@ type Source struct {
 	file   bool
 	names  *PortNames
 	procs  ProcessFinder
-	keep   *DisplayFilter // the part of the filter the kernel can't apply; nil keeps all
+	keep   *DisplayFilter   // the part of the filter the kernel can't apply; nil keeps all
+	hosts  *hostTable       // names learned from the traffic, for SrcHost and DstHost
+	stored map[int]procInfo // a file's packet processes, by packet number from 0; nil if none
 
 	handle *pcap.Handle
 	link   layers.LinkType
@@ -73,8 +80,9 @@ func (s *Source) Filter() string { return s.filter }
 // IsFile reports whether s reads a pcap file rather than an interface.
 func (s *Source) IsFile() bool { return s.file }
 
-// HasProcesses reports whether s tags packets with their process.
-func (s *Source) HasProcesses() bool { return s.procs != nil }
+// HasProcesses reports whether s tags packets with their process: a live
+// capture with a ProcessFinder, or a file observe saved with processes.
+func (s *Source) HasProcesses() bool { return s.procs != nil || s.stored != nil }
 
 // LinkType returns the link-layer type of the packets this source produces,
 // such as Ethernet, which display filters must be compiled for.
@@ -82,8 +90,9 @@ func (s *Source) LinkType() layers.LinkType { return s.link }
 
 // OpenFile opens the pcap or pcapng file at path for reading. If filter is
 // not empty, it is applied so only matching packets are read. opt names
-// ports; its Snaplen is not used, and since a file doesn't say which process
-// sent a packet, opt.Processes is normally nil. It returns a Source ready
+// ports; its Snaplen is not used. Packets get the processes stored in the
+// file if observe saved it as pcapng; opt.Processes, normally nil for a
+// file, is only asked about packets without one. It returns a Source ready
 // for Run, or an error if the file can't be opened or the filter doesn't
 // compile.
 func OpenFile(path, filter string, opt Options) (*Source, error) {
@@ -91,7 +100,9 @@ func OpenFile(path, filter string, opt Options) (*Source, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open %s: %w", path, err)
 	}
-	s := &Source{name: path, filter: filter, file: true, names: opt.Names, procs: opt.Processes, handle: h, link: h.LinkType(), done: make(chan struct{})}
+	// A damaged comment section only costs the processes, not the file.
+	stored, _ := readProcesses(path)
+	s := &Source{name: path, filter: filter, file: true, names: opt.Names, procs: opt.Processes, stored: stored, hosts: newHostTable(), handle: h, link: h.LinkType(), done: make(chan struct{})}
 	if err := s.setFilter(filter); err != nil {
 		h.Close()
 		return nil, err
@@ -122,7 +133,7 @@ func Open(iface, filter string, opt Options) (*Source, error) {
 		}
 		return nil, errors.New(msg)
 	}
-	s := &Source{name: iface, filter: filter, names: opt.Names, procs: opt.Processes, handle: h, link: h.LinkType(), done: make(chan struct{})}
+	s := &Source{name: iface, filter: filter, names: opt.Names, procs: opt.Processes, hosts: newHostTable(), handle: h, link: h.LinkType(), done: make(chan struct{})}
 	if err := s.setFilter(filter); err != nil {
 		h.Close()
 		return nil, err
@@ -141,10 +152,16 @@ func (s *Source) setFilter(filter string) error {
 	if err != nil || f == nil {
 		return err
 	}
+	if s.stored != nil {
+		// Stored processes are matched to packets by their place in the
+		// file, so libpcap must not skip any: filter everything here.
+		s.keep = f
+		return nil
+	}
 	kernel := filter
 	if f.NeedsProcesses() {
-		if s.procs == nil {
-			return errors.New("can't filter by process here: only live captures know which process sent a packet")
+		if !s.HasProcesses() {
+			return errors.New("can't filter by process here: only live captures and files saved with processes know them")
 		}
 		s.keep, kernel = f, f.root.kernel()
 	}
@@ -166,7 +183,8 @@ func (s *Source) Run(out chan<- Packet) {
 	defer s.handle.Close()
 
 	link := s.link
-	n := 0
+	n := 0    // packets kept, which numbers them
+	read := 0 // packets read, which finds their stored process
 	for {
 		select {
 		case <-s.done:
@@ -194,7 +212,13 @@ func (s *Source) Run(out chan<- Packet) {
 		}
 		pkt := gopacket.NewPacket(data, link, gopacket.Default)
 		summarize(&p, pkt, s.names)
-		tagProcess(&p, pkt, s.procs)
+		if info, ok := s.stored[read]; ok {
+			p.Process, p.PID, p.Sent = info.name, info.pid, info.sent
+		} else {
+			tagProcess(&p, pkt, s.procs)
+		}
+		read++
+		s.hosts.observe(&p, pkt) // also from packets the filter drops
 		if !s.keep.Match(p) {
 			continue
 		}
@@ -209,23 +233,18 @@ func (s *Source) Run(out chan<- Packet) {
 	}
 }
 
-// tagProcess sets p's Process and PID to the local process at either end
+// tagProcess sets p's Process, PID and Sent from the local process at either end
 // of pkt, the decoded form of p, as procs finds it. It does nothing if procs
 // is nil or p is not TCP or UDP over IP.
 func tagProcess(p *Packet, pkt gopacket.Packet, procs ProcessFinder) {
 	if procs == nil || p.Transport == "" {
 		return
 	}
-	var src, dst net.IP
-	switch nl := pkt.NetworkLayer().(type) {
-	case *layers.IPv4:
-		src, dst = nl.SrcIP, nl.DstIP
-	case *layers.IPv6:
-		src, dst = nl.SrcIP, nl.DstIP
-	default:
+	src, dst := addrs(pkt)
+	if src == nil {
 		return
 	}
-	p.Process, p.PID = procs.Process(p.Transport, src, p.SrcPort, dst, p.DstPort)
+	p.Process, p.PID, p.Sent = procs.Process(p.Transport, src, p.SrcPort, dst, p.DstPort)
 }
 
 // Stop tells Run to finish; Run notices within the 250 ms read timeout. It

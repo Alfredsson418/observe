@@ -15,6 +15,12 @@
 // on dark ones; if you set only one, it is used on both. "background" is
 // optional and the same on both.
 {
+  // Show names instead of IP addresses in the Source and Destination
+  // columns, where observe has learned them from the traffic itself: DNS
+  // answers and the server name in TLS Client Hellos. observe never sends
+  // lookups of its own. The same as the "Show host names" switch.
+  "hostnames": true,
+
   // Colour rows at all. The same as the "Colour rows" switch in the popup.
   "colours": true,
 

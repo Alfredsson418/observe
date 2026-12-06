@@ -14,12 +14,13 @@ import (
 	"github.com/Alfredsson418/observe/internal/config"
 )
 
-// Rows of the options popup, top to bottom: the filter field, the colours
-// switch, one toggle per entry in classInfo, one row per colour rule, and
+// Rows of the options popup, top to bottom: the filter field, the host
+// names switch, the colours switch, one toggle per entry in classInfo, one row per colour rule, and
 // finally the row for adding a rule. Rows after the classes move as rules
 // are added, so use firstRuleRow and addRuleRow for them.
 const (
 	optFilter     = iota // display filter field
+	optHostnames         // host names instead of addresses on/off
 	optColours           // colour rows on/off
 	optFirstClass        // first class toggle
 )
@@ -193,10 +194,14 @@ func (m Model) focusOptionRow() (tea.Model, tea.Cmd) {
 }
 
 // toggleOption flips the setting on popup row: colours on/off for
-// optColours, or one class's colour for the class rows. Other rows are
+// optColours, host names for optHostnames, or one class's colour for the
+// class rows. Other rows are
 // ignored. It returns nothing.
 func (m *Model) toggleOption(row int) {
 	switch {
+	case row == optHostnames:
+		m.hostnames = !m.hostnames
+		m.rebuildRows()
 	case row == optColours:
 		m.list.plain = !m.list.plain
 	case row >= optFirstClass && row < firstRuleRow():
@@ -342,6 +347,9 @@ func (m Model) optionsView() string {
 		idle = "enter to apply"
 	}
 	note(m.options.err, m.options.status, idle)
+
+	body = append(body, "", popupHeader.Render("Display"))
+	add(optHostnames, check(m.hostnames)+"Show host names"+dim.Render("  from DNS and TLS, instead of addresses"))
 
 	body = append(body, "", popupHeader.Render("Colours"))
 	add(optColours, check(!m.list.plain)+"Colour rows")

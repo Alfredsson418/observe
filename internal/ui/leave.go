@@ -97,7 +97,7 @@ func (m Model) promptSave(action leaveAction) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	m.mode, m.after = modeSave, action
-	m.input.SetValue(time.Now().Format("observe-20060102-150405.pcap"))
+	m.input.SetValue(time.Now().Format("observe-20060102-150405.pcapng"))
 	m.input.CursorEnd()
 	return m, m.input.Focus()
 }
@@ -131,7 +131,7 @@ func (m Model) handleSaveKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 // received count when the save started.
 func saveCmd(path string, packets []capture.Packet, received int) tea.Cmd {
 	return func() tea.Msg {
-		err := capture.WritePcap(path, packets)
+		err := capture.Save(path, packets)
 		return savedMsg{path: path, n: len(packets), received: received, err: err}
 	}
 }

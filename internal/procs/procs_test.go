@@ -87,23 +87,23 @@ func TestLookup(t *testing.T) {
 // both directions, and that remote ports are never looked up.
 func TestOwner(t *testing.T) {
 	tab := table(t)
-	if o := tab.Owner("TCP", me, 51000, remote, 443); o.Name != "Google Chrome Helper" {
-		t.Errorf("outgoing: got %q", o.Name)
+	if o, sent := tab.Owner("TCP", me, 51000, remote, 443); o.Name != "Google Chrome Helper" || !sent {
+		t.Errorf("outgoing: got %q sent=%v", o.Name, sent)
 	}
-	if o := tab.Owner("TCP", remote, 443, me, 51000); o.Name != "Google Chrome Helper" {
-		t.Errorf("incoming: got %q", o.Name)
+	if o, sent := tab.Owner("TCP", remote, 443, me, 51000); o.Name != "Google Chrome Helper" || sent {
+		t.Errorf("incoming: got %q sent=%v", o.Name, sent)
 	}
-	if o := tab.Owner("TCP", remote, 22, net.ParseIP("10.0.0.9"), 22); o.Name != "" {
+	if o, _ := tab.Owner("TCP", remote, 22, net.ParseIP("10.0.0.9"), 22); o.Name != "" {
 		t.Errorf("traffic between other machines has no local process, got %q", o.Name)
 	}
-	if o := tab.Owner("TCP", me, 40000, remote, 22); o.Name != "" {
+	if o, _ := tab.Owner("TCP", me, 40000, remote, 22); o.Name != "" {
 		t.Errorf("the remote port (22) must not be looked up locally, got %q", o.Name)
 	}
-	if o := tab.Owner("", me, 51000, remote, 443); o.Name != "" {
+	if o, _ := tab.Owner("", me, 51000, remote, 443); o.Name != "" {
 		t.Errorf("packets without TCP/UDP have no process, got %q", o.Name)
 	}
 	var none *Table
-	if o := none.Owner("TCP", me, 51000, remote, 443); o.Name != "" {
+	if o, _ := none.Owner("TCP", me, 51000, remote, 443); o.Name != "" {
 		t.Errorf("a nil table has no processes, got %q", o.Name)
 	}
 }
@@ -133,17 +133,17 @@ func TestWatcher(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer w.Stop()
-	if o := w.Owner("TCP", me, 1000, remote, 80); o.Name != "one" {
-		t.Fatalf("first table: got %q", o.Name)
+	if name, _, _ := w.Process("TCP", me, 1000, remote, 80); name != "one" {
+		t.Fatalf("first table: got %q", name)
 	}
 
 	out <- "p2\nctwo\nPTCP\nn192.168.1.10:1000\n"
-	waitFor(t, func() bool { return w.Owner("TCP", me, 1000, remote, 80).Name == "two" })
+	waitFor(t, func() bool { name, _, _ := w.Process("TCP", me, 1000, remote, 80); return name == "two" })
 
 	out <- "fail"
 	waitFor(t, func() bool { return w.Err() != nil })
-	if o := w.Owner("TCP", me, 1000, remote, 80); o.Name != "two" {
-		t.Errorf("a failed refresh should keep the last table, got %q", o.Name)
+	if name, _, _ := w.Process("TCP", me, 1000, remote, 80); name != "two" {
+		t.Errorf("a failed refresh should keep the last table, got %q", name)
 	}
 	w.Stop()
 	w.Stop() // safe twice
@@ -184,8 +184,8 @@ func TestRealLsof(t *testing.T) {
 	defer w.Stop()
 	local := conn.LocalAddr().(*net.TCPAddr)
 	remote := conn.RemoteAddr().(*net.TCPAddr)
-	name, pid := w.Process("TCP", local.IP, uint16(local.Port), remote.IP, uint16(remote.Port))
-	if pid != os.Getpid() || name == "" {
+	name, pid, sent := w.Process("TCP", local.IP, uint16(local.Port), remote.IP, uint16(remote.Port))
+	if pid != os.Getpid() || name == "" || !sent {
 		t.Fatalf("got %q pid %d, want this process (pid %d)", name, pid, os.Getpid())
 	}
 }

@@ -18,14 +18,14 @@ type fakeFinder struct {
 
 // Process returns the owner of the local end, as ProcessFinder describes,
 // with the port number as a made-up pid.
-func (f fakeFinder) Process(_ string, src net.IP, srcPort uint16, dst net.IP, dstPort uint16) (string, int) {
+func (f fakeFinder) Process(_ string, src net.IP, srcPort uint16, dst net.IP, dstPort uint16) (string, int, bool) {
 	switch {
 	case src.Equal(f.local) && f.ports[srcPort] != "":
-		return f.ports[srcPort], int(srcPort)
+		return f.ports[srcPort], int(srcPort), true
 	case dst.Equal(f.local) && f.ports[dstPort] != "":
-		return f.ports[dstPort], int(dstPort)
+		return f.ports[dstPort], int(dstPort), false
 	}
-	return "", 0
+	return "", 0, false
 }
 
 // taggedPackets returns samplePackets with the TCP packet from "Google
@@ -45,7 +45,7 @@ func taggedPackets(t *testing.T) (tcp, dns Packet) {
 // end, and nothing without a finder.
 func TestTagProcess(t *testing.T) {
 	tcp, dns := taggedPackets(t)
-	if tcp.Process != "Google Chrome Helper" || tcp.PID != 51000 || dns.Process != "mDNSResponder" {
+	if tcp.Process != "Google Chrome Helper" || tcp.PID != 51000 || !tcp.Sent || dns.Process != "mDNSResponder" {
 		t.Fatalf("got %q/%d and %q", tcp.Process, tcp.PID, dns.Process)
 	}
 	plain, _ := samplePackets(t)

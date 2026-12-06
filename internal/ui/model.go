@@ -21,11 +21,12 @@ type tickMsg struct{}
 type mode int
 
 const (
-	modeNormal  mode = iota // keys control the list; bottom line shows help
-	modeSave                // typing a file name to save to
-	modeConfirm             // asking what to do with unsaved packets
-	modeFilter              // typing a display filter
-	modeOptions             // the analysis options popup is open
+	modeNormal    mode = iota // keys control the list; bottom line shows help
+	modeSave                  // typing a file name to save to
+	modeConfirm               // asking what to do with unsaved packets
+	modeFilter                // typing a display filter
+	modeOptions               // the analysis options popup is open
+	modeProcesses             // the process view (p) replaces the list
 )
 
 // Model is the whole UI state: the packet list, the detail pane, the view
@@ -52,6 +53,7 @@ type Model struct {
 	detail viewport.Model
 
 	showDetail  bool
+	hostnames   bool // show learned host names instead of addresses
 	showHex     bool
 	focusDetail bool
 	detailFor   int // packet No. currently shown in the detail pane
@@ -63,6 +65,14 @@ type Model struct {
 	total  int
 	bytes  int
 	counts map[string]int
+
+	// The process view: totals per program, the time its rates are
+	// measured to (Unix seconds of the newest packet), its list, and the
+	// program on each of the list's rows.
+	procs     map[string]*procStat
+	procsNow  int64
+	procList  packetList
+	procNames []string
 
 	back          func() tea.Model // builds the setup screen; nil if unavailable
 	prefs         *Prefs           // settings, shared with the setup screen
@@ -108,9 +118,11 @@ func New(src Source, in <-chan capture.Packet, prefs *Prefs) Model {
 		detail:  viewport.New(0, 0),
 		follow:  true,
 		counts:  map[string]int{},
+		procs:   map[string]*procStat{},
 		prefs:   orDefault(prefs),
 	}
 	m.list.applyConfig(m.prefs.Config)
+	m.hostnames = m.prefs.Config.Hostnames
 	return m
 }
 
@@ -155,6 +167,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.width, m.height = msg.Width, msg.Height
 		m.list.SetColumns(columns(m.width, m.src.HasProcesses()))
 		m.layout()
+		if m.mode == modeProcesses {
+			m.refreshProcesses()
+		}
 		return m, nil
 
 	case tickMsg:
@@ -214,6 +229,8 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.handleFilterKey(msg)
 	case modeOptions:
 		return m.handleOptionsKey(msg)
+	case modeProcesses:
+		return m.handleProcessesKey(msg)
 	}
 	m.notice = ""
 
@@ -222,6 +239,8 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.openFilter()
 	case "o":
 		return m.openOptions()
+	case "p":
+		return m.openProcesses()
 	case "q":
 		return m.leave(quit)
 	case "b":
@@ -272,6 +291,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.total, m.bytes = 0, 0
 		m.savedReceived = m.received // nothing left unsaved
 		m.counts = map[string]int{}
+		m.procs, m.procsNow = map[string]*procStat{}, 0
 		m.list.SetRows(nil)
 		m.detail.SetContent("")
 		m.detailFor = 0
@@ -356,6 +376,12 @@ loop:
 		return
 	}
 	m.received += len(batch)
+	for _, p := range batch {
+		m.countProcess(p) // counted even while paused
+	}
+	if m.mode == modeProcesses {
+		m.refreshProcesses()
+	}
 	if m.paused {
 		m.pending = append(m.pending, batch...)
 		if over := len(m.pending) - maxPackets; over > 0 {
@@ -383,12 +409,7 @@ func (m *Model) appendPackets(batch []capture.Packet) {
 		m.total++
 		m.bytes += p.Length
 		m.counts[category(p)]++
-		cells := []string{fmt.Sprint(p.No), fmt.Sprintf("%.6f", p.Time.Sub(m.start).Seconds()), p.Src, p.Dst, p.Proto}
-		if m.src.HasProcesses() {
-			cells = append(cells, p.Process)
-		}
-		cells = append(cells, fmt.Sprint(p.Length), p.Info)
-		r := row{class: p.Class, ports: [2]uint16{p.SrcPort, p.DstPort}, proto: p.Proto, process: p.Process, cells: cells}
+		r := m.makeRow(p)
 		m.packets = append(m.packets, p)
 		m.rows = append(m.rows, r)
 		if m.filter.Match(p) {
@@ -417,6 +438,48 @@ func (m *Model) appendPackets(batch []capture.Packet) {
 		m.list.SetCursor(cursor)
 	}
 	m.refreshDetail(false)
+}
+
+// makeRow returns the list row for packet p: its cells, with names instead
+// of addresses when host names are on and known, and what colours it.
+func (m *Model) makeRow(p capture.Packet) row {
+	src, dst := p.Src, p.Dst
+	if m.hostnames {
+		src, dst = named(p.Src, p.SrcHost, p.SrcPort), named(p.Dst, p.DstHost, p.DstPort)
+	}
+	cells := []string{fmt.Sprint(p.No), fmt.Sprintf("%.6f", p.Time.Sub(m.start).Seconds()), src, dst, p.Proto}
+	if m.src.HasProcesses() {
+		cells = append(cells, p.Process)
+	}
+	cells = append(cells, fmt.Sprint(p.Length), p.Info)
+	return row{class: p.Class, ports: [2]uint16{p.SrcPort, p.DstPort}, proto: p.Proto, process: p.Process, cells: cells}
+}
+
+// named returns addr, an address column value, with its address replaced
+// by host if host is known: "host:port" when port isn't 0, else host.
+func named(addr, host string, port uint16) string {
+	switch {
+	case host == "":
+		return addr
+	case port == 0:
+		return host
+	}
+	return fmt.Sprintf("%s:%d", host, port)
+}
+
+// rebuildRows makes every row again from its packet, after a setting that
+// changes what rows show, keeping the cursor where it is. It returns
+// nothing.
+func (m *Model) rebuildRows() {
+	for i, p := range m.packets {
+		m.rows[i] = m.makeRow(p)
+	}
+	for i, pi := range m.shown {
+		m.shownRows[i] = m.rows[pi]
+	}
+	cursor := m.list.Cursor()
+	m.list.SetRows(m.shownRows)
+	m.list.SetCursor(cursor)
 }
 
 // category returns the status-bar counter packet p belongs to: "TCP" or "UDP"

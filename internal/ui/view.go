@@ -76,15 +76,22 @@ func (m Model) View() string {
 	// The display filter goes first: it hides rows, so it must never be the
 	// part that gets cut off on a narrow screen.
 	title := titleStyle.Render("observe") + " "
+	if m.mode == modeProcesses {
+		title += live.Render("processes") + dim.Render(" · ")
+	}
 	if m.filter != nil {
 		title += warn.Render("display filter "+m.filter.String()) + dim.Render(" · ")
 	}
 	title += dim.Render(fmt.Sprintf("%s · capture filter %s", source, filter))
 	b.WriteString(lipgloss.NewStyle().MaxWidth(m.width).Render(title) + "\n")
 
-	b.WriteString(m.list.View() + "\n")
+	if m.mode == modeProcesses {
+		b.WriteString(m.procList.View() + "\n")
+	} else {
+		b.WriteString(m.list.View() + "\n")
+	}
 
-	if m.showDetail {
+	if m.showDetail && m.mode != modeProcesses {
 		style := boxStyle
 		if m.focusDetail {
 			style = boxFocus
@@ -133,6 +140,8 @@ func (m Model) bottomLine() string {
 		line = bad.Render(m.notice)
 	case m.notice != "":
 		line = live.Render(m.notice)
+	case m.mode == modeProcesses:
+		line = dim.Render(m.processesHelp())
 	default:
 		line = dim.Render(m.helpLine())
 	}
@@ -205,7 +214,11 @@ func (m Model) helpLine() string {
 	if running {
 		items = append(items, helpItem{"s stop", 1})
 	}
-	items = append(items, helpItem{"w save", 1}, helpItem{"o options", 2}, helpItem{"/ filter", 2},
+	items = append(items, helpItem{"w save", 1})
+	if m.src.HasProcesses() {
+		items = append(items, helpItem{"p processes", 2})
+	}
+	items = append(items, helpItem{"o options", 2}, helpItem{"/ filter", 2},
 		helpItem{"enter details", 2}, helpItem{"↑/↓ select", 3})
 	if running {
 		items = append(items, helpItem{"space pause", 3})

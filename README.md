@@ -73,11 +73,12 @@ Packet view:
 | `enter` | toggle the detail pane |
 | `/` | set the display filter (see below) |
 | `o` | open the analysis options popup (see below) |
+| `p` | show traffic per process (live captures and files saved with processes; see [Processes](#processes)) |
 | `x` | switch the detail pane between layers and hex dump |
 | `tab` | move focus between the list and the detail pane |
 | `space` | pause / resume (packets keep buffering while paused) |
 | `s` | stop capturing; the packets stay on screen |
-| `w` | save the packets to a `.pcap` file |
+| `w` | save the packets to a file (`.pcapng` keeps each packet's process; see below) |
 | `f` | toggle following the newest packet |
 | `c` | clear the list |
 | `b` | stop and go back to the setup screen |
@@ -102,8 +103,13 @@ observe works the same in macOS Terminal, iTerm2 and VS Code's terminal:
 If there are unsaved packets, `q` and `b` ask first: `s` saves, `d` discards,
 `esc` cancels.
 
-Saving writes a standard pcap file that Wireshark, tcpdump and `observe -r` can
-open. It never overwrites an existing file. Only the packets observe still holds
+Saving writes a pcapng file (the default name ends in `.pcapng`) that
+Wireshark, tcpdump and `observe -r` can open. Each packet's process is stored
+as a packet comment (`process: curl (pid 7, sent)`), which Wireshark shows and
+`observe -r` reads back, so the Process column, process filters and the
+process view work on the file later. Name the file `.pcap` (or `.cap`) to write
+a classic pcap file instead, for older tools; it can't hold the processes.
+Saving It never overwrites an existing file. Only the packets observe still holds
 are saved, which is at most the newest 20,000. When observe runs with `sudo`,
 the saved file is owned by root.
 
@@ -141,6 +147,9 @@ immediately in the list behind it.
 - **Display filter:** the same filter as `/`. It is checked as you type and
   applied with `enter`; the popup stays open and says how many packets are
   shown.
+- **Show host names:** shows names instead of IP addresses in the Source and
+  Destination columns, where observe has learned them from the traffic itself
+  (see [Host names](#hostnames)).
 - **Colour rows by kind of traffic:** turns all row colours on or off.
 - **One checkbox per kind of traffic:** each is shown in its own colour. `a`
   switches them all on and `n` all off.
@@ -161,7 +170,7 @@ immediately in the list behind it.
 
 Move with `↑`/`↓` or `tab`, toggle with `space`, and close with `esc` (or `o`
 when not typing in a field). On short terminals the popup scrolls. When you close
-the popup, changed colour settings are saved to the settings file (below); the
+the popup, changed colour and host-name settings are saved to the settings file (below); the
 display filter is not saved.
 
 <h2>Settings file</h2>
@@ -182,6 +191,7 @@ the values that changed, so your comments and layout stay.
 
 | Setting | Meaning |
 | --- | --- |
+| `hostnames` | show names learned from the traffic instead of IP addresses (`true`/`false`) |
 | `colours` | colour rows at all (`true`/`false`) |
 | `classes` | per kind of traffic (`tcp`, `tls`, `http`, `tcp_control`, `tcp_reset`, `udp`, `dns`, `icmp`, `icmp_error`, `arp`, `malformed`): `enabled`, and its colour as `light`, `dark` and optional `background` |
 | `palette` | the named colours colour rules can use, in the order `←`/`→` cycles through them |
@@ -232,11 +242,38 @@ socket about once a second and matches each packet's local port. That means:
   anyway.
 - A connection that opens and closes between two looks (a single DNS query,
   say) may have no process.
-- Packets read from a file (`-r`) have no process, so process filters and the
-  column are not available for them.
+- Packets read from a file (`-r`) have a process only if observe saved the
+  file as pcapng (see saving, above). For other files, process filters, the
+  column and the process view are not available.
 - `lsof` must be installed. It is on macOS; on Linux it may need
   `apt install lsof` or the like. Without it, observe says so and runs
   without processes.
+
+Press `p` to see the traffic per program, busiest first: its process ids (or
+how many processes it ran, as browsers run many), packets, bytes sent and
+received, and the rate over the last 5 seconds. Packets without a process are
+counted on a row of their own. The totals cover every packet since the
+capture started or was cleared (`c`), whatever the display filter shows.
+`enter` sets the display filter to the highlighted program's packets and goes
+back to the list; `p` or `esc` goes back without changing it. Process colour
+rules colour these rows too.
+
+<h2 id="hostnames">Host names</h2>
+
+observe names hosts from the traffic it sees, without sending any lookups of
+its own:
+
+- A DNS answer names the addresses it returns, using the name that was asked
+  for (`www.example.com`, not the CNAME it leads to).
+- A TLS Client Hello names its destination with the server name (SNI) the
+  client asked for. The Info column shows it too: `Client Hello example.org`.
+
+Learned names replace addresses in the Source and Destination columns (the
+port stays: `example.org:443`) and are listed in the details pane. Turn this
+off with "Show host names" in the options popup or `hostnames` in the
+settings file. A name is only known once its DNS answer or Client Hello has
+been captured, so connections already open when the capture started may stay
+unnamed; with DNS over HTTPS or QUIC (HTTP/3) the names aren't visible at all.
 
 <!--
 <h1>Want to contribute to the project?</h1>

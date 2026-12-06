@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -81,7 +82,7 @@ func TestOptionsFilter(t *testing.T) {
 // class, and switching every class on or off.
 func TestOptionsColours(t *testing.T) {
 	m, _ := filterable(t, 2)
-	m = send(m, key("o"), down) // to "Colour rows"
+	m = send(m, key("o"), down, down) // past "Show host names" to "Colour rows"
 	m = send(m, key(" "))
 	if !m.list.plain {
 		t.Fatal("space on the colours row should turn colours off")
@@ -336,5 +337,34 @@ func TestOverlay(t *testing.T) {
 	}
 	if !strings.Contains(got[1], "\x1b[0mAB\x1b[0m") {
 		t.Errorf("box not separated from the coloured background by resets: %q", got[1])
+	}
+}
+
+// TestHostnames checks that learned names replace addresses by default,
+// that the popup switch shows the addresses again at once, and that the
+// switch is kept in the settings.
+func TestHostnames(t *testing.T) {
+	m, ch := stoppable(t, 0, nil)
+	p := makePacket(t, 1, false)
+	p.DstHost = "example.org"
+	ch <- p
+	m = send(m, tickMsg{})
+	if got := m.rows[0].cells[3]; got != fmt.Sprintf("example.org:%d", p.DstPort) || m.rows[0].cells[2] != p.Src {
+		t.Fatalf("destination %q, source %q: want the name with its port, and the address where no name is known", got, m.rows[0].cells[2])
+	}
+
+	m = send(m, key("o"), down, key(" "))
+	if m.hostnames || m.rows[0].cells[3] != p.Dst || m.shownRows[0].cells[3] != p.Dst {
+		t.Fatalf("switching names off should show addresses at once, got %q", m.rows[0].cells[3])
+	}
+	if !strings.Contains(stripANSI(m.optionsView()), "[ ] Show host names") {
+		t.Error("the popup should show the switch off")
+	}
+	m = send(m, esc)
+	if m.prefs.Config.Hostnames {
+		t.Error("the switch should be kept in the settings")
+	}
+	if named("1.2.3.4", "dns.example", 0) != "dns.example" {
+		t.Error("a name without a port should stand alone")
 	}
 }

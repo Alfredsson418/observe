@@ -4,19 +4,24 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
+	"path/filepath"
+	"strings"
 
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/pcapgo"
 )
 
-// WritePcap saves packets, in order, to a new pcap file at path, which
-// Wireshark, tcpdump and observe -r can all read. It never overwrites: if
-// path already exists it returns an error saying so. It also returns an
-// error if packets is empty or writing fails, and removes the partly written
-// file in that case.
-func WritePcap(path string, packets []Packet) (err error) {
+// Save saves packets, in order, to a new file at path. A name ending in
+// .pcap or .cap gets a classic pcap file; any other name gets pcapng, which
+// keeps each packet's process as a packet comment that Wireshark shows and
+// observe -r reads back. Wireshark, tcpdump and observe -r read both. It
+// never overwrites: if path already exists it returns an error saying so.
+// It also returns an error if packets is empty or writing fails, and
+// removes the partly written file in that case.
+func Save(path string, packets []Packet) (err error) {
 	if len(packets) == 0 {
 		return errors.New("no packets to save")
 	}
@@ -37,13 +42,29 @@ func WritePcap(path string, packets []Packet) (err error) {
 		}
 	}()
 
+	bw := bufio.NewWriter(f)
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".pcap", ".cap":
+		err = writePcap(bw, packets)
+	default:
+		err = writePcapng(bw, packets)
+	}
+	if err != nil {
+		return err
+	}
+	return bw.Flush()
+}
+
+// writePcap writes packets, in order, to w as a classic pcap file, with
+// the link type of the first packet. Processes are not kept. It returns the
+// first write error.
+func writePcap(w io.Writer, packets []Packet) error {
 	snaplen := DefaultSnaplen
 	for _, p := range packets {
 		snaplen = max(snaplen, len(p.Data))
 	}
-	bw := bufio.NewWriter(f)
-	w := pcapgo.NewWriter(bw)
-	if err := w.WriteFileHeader(uint32(snaplen), packets[0].LinkType); err != nil {
+	pw := pcapgo.NewWriter(w)
+	if err := pw.WriteFileHeader(uint32(snaplen), packets[0].LinkType); err != nil {
 		return err
 	}
 	for _, p := range packets {
@@ -52,9 +73,9 @@ func WritePcap(path string, packets []Packet) (err error) {
 			CaptureLength: len(p.Data),
 			Length:        max(p.Length, len(p.Data)),
 		}
-		if err := w.WritePacket(ci, p.Data); err != nil {
+		if err := pw.WritePacket(ci, p.Data); err != nil {
 			return fmt.Errorf("write packet %d: %w", p.No, err)
 		}
 	}
-	return bw.Flush()
+	return nil
 }

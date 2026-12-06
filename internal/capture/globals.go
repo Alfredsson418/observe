@@ -18,6 +18,10 @@ const readTimeout = 250 * time.Millisecond
 // into; it only needs to cover every snapshot length observe captures with.
 const filterSnaplen = 262144
 
+// maxHosts is how many address names a capture remembers from DNS answers
+// and TLS Client Hellos; beyond it the oldest are forgotten.
+const maxHosts = 50000
+
 // ServicesPath is the usual place of the services database, services(5),
 // which names ports.
 const ServicesPath = "/etc/services"

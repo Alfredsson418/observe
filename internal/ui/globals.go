@@ -26,6 +26,8 @@ const (
 	packetBuffer = 4096
 	// wheelLines is how many rows one tick of the mouse wheel moves.
 	wheelLines = 3
+	// rateWindow is how many seconds the process view's rates average over.
+	rateWindow = 5
 )
 
 // The UI's own colours, as ANSI 256-colour numbers. Each is used by several

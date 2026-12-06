@@ -95,23 +95,24 @@ func (t *Table) Lookup(proto string, port uint16) (Owner, bool) {
 
 // Owner returns the process on this machine at either end of a packet with
 // transport ("TCP" or "UDP") from src:srcPort to dst:dstPort: the sender if
-// src is a local address, otherwise the receiver if dst is. It returns the
-// zero Owner if neither end is local or no process has the port open.
-func (t *Table) Owner(transport string, src net.IP, srcPort uint16, dst net.IP, dstPort uint16) Owner {
+// src is a local address, otherwise the receiver if dst is. sent is true
+// when the process is the sender. It returns the zero Owner if neither end
+// is local or no process has the port open.
+func (t *Table) Owner(transport string, src net.IP, srcPort uint16, dst net.IP, dstPort uint16) (o Owner, sent bool) {
 	if t == nil || transport == "" {
-		return Owner{}
+		return Owner{}, false
 	}
 	if t.local[src.String()] {
 		if o, ok := t.Lookup(transport, srcPort); ok {
-			return o
+			return o, true
 		}
 	}
 	if t.local[dst.String()] {
 		if o, ok := t.Lookup(transport, dstPort); ok {
-			return o
+			return o, false
 		}
 	}
-	return Owner{}
+	return Owner{}, false
 }
 
 // Watcher keeps a Table up to date by asking lsof every interval. Its
@@ -202,17 +203,18 @@ func (w *Watcher) refresh(ctx context.Context) error {
 }
 
 // Owner is Table.Owner on the latest table: the local process at either end
-// of a packet, sender first, or the zero Owner if there is none.
-func (w *Watcher) Owner(transport string, src net.IP, srcPort uint16, dst net.IP, dstPort uint16) Owner {
+// of a packet, sender first, and whether it sent the packet; or the zero
+// Owner if there is none.
+func (w *Watcher) Owner(transport string, src net.IP, srcPort uint16, dst net.IP, dstPort uint16) (Owner, bool) {
 	return w.table.Load().Owner(transport, src, srcPort, dst, dstPort)
 }
 
 // Process is Owner returning the process's name and id separately, which
-// makes a Watcher a capture.ProcessFinder. It returns "" and 0 if there is
-// no local process.
-func (w *Watcher) Process(transport string, src net.IP, srcPort uint16, dst net.IP, dstPort uint16) (string, int) {
-	o := w.Owner(transport, src, srcPort, dst, dstPort)
-	return o.Name, o.PID
+// makes a Watcher a capture.ProcessFinder. sent is true when the process
+// sent the packet. It returns "", 0 and false if there is no local process.
+func (w *Watcher) Process(transport string, src net.IP, srcPort uint16, dst net.IP, dstPort uint16) (name string, pid int, sent bool) {
+	o, sent := w.Owner(transport, src, srcPort, dst, dstPort)
+	return o.Name, o.PID, sent
 }
 
 // Err returns why the last refresh failed, or nil if it worked.

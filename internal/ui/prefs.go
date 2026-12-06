@@ -43,10 +43,11 @@ func saveConfigCmd(path string, cfg config.Config) tea.Cmd {
 }
 
 // sameSettings reports whether a and b agree on the settings the options
-// popup can change: colours on/off, the classes and the colour rules. An
+// popup can change: host names and colours on/off, the classes and the
+// colour rules. An
 // empty and a missing list of colour rules count as the same.
 func sameSettings(a, b config.Config) bool {
-	return a.Colours == b.Colours &&
+	return a.Colours == b.Colours && a.Hostnames == b.Hostnames &&
 		maps.Equal(a.Classes, b.Classes) &&
 		slices.Equal(a.Rules, b.Rules)
 }
@@ -56,6 +57,7 @@ func sameSettings(a, b config.Config) bool {
 // command that saves them; otherwise it returns nil.
 func (m *Model) storeSettings() tea.Cmd {
 	cfg := m.list.toConfig(m.prefs.Config)
+	cfg.Hostnames = m.hostnames
 	if sameSettings(cfg, m.prefs.Config) {
 		return nil
 	}

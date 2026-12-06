@@ -96,7 +96,7 @@ func TestSettingsSaveFailure(t *testing.T) {
 	prefs := &Prefs{Config: config.Default(), Path: path}
 	m := withPrefs(t, prefs)
 
-	m = send(m, key("o"), down, key(" ")) // switch colours off
+	m = send(m, key("o"), down, down, key(" ")) // switch colours off
 	m, saved := closeAndSave(t, m)
 	if !saved || !strings.Contains(lastLine(m), "settings not saved") {
 		t.Fatalf("a failed save should be reported: %q", lastLine(m))

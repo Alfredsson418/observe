@@ -1,6 +1,7 @@
 package capture
 
 import (
+	"cmp"
 	"encoding/hex"
 	"fmt"
 	"net"
@@ -124,6 +125,9 @@ func summarize(p *Packet, pkt gopacket.Packet, names *PortNames) {
 		p.Src, p.Dst = hostPort(srcIP, uint16(tl.SrcPort)), hostPort(dstIP, uint16(tl.DstPort))
 		p.Info = fmt.Sprintf("%d → %d [%s] Seq=%d Ack=%d Win=%d Len=%d",
 			tl.SrcPort, tl.DstPort, tcpFlags(tl), tl.Seq, tl.Ack, tl.Window, len(tl.Payload))
+		if p.ServerName = serverName(tl.Payload); p.ServerName != "" {
+			p.Info = "Client Hello " + p.ServerName + " · " + p.Info
+		}
 	case *layers.UDP:
 		p.Proto, p.Transport = "UDP", "UDP"
 		p.SrcPort, p.DstPort = uint16(tl.SrcPort), uint16(tl.DstPort)
@@ -217,6 +221,9 @@ func (p Packet) Details() string {
 		p.No, p.Length, len(p.Data), p.Time.Format("2006-01-02 15:04:05.000000"))
 	if p.Process != "" {
 		fmt.Fprintf(&b, "Process: %s (pid %d)\n", p.Process, p.PID)
+	}
+	if p.SrcHost != "" || p.DstHost != "" {
+		fmt.Fprintf(&b, "Hosts: %s → %s\n", cmp.Or(p.SrcHost, "?"), cmp.Or(p.DstHost, "?"))
 	}
 
 	for _, l := range pkt.Layers() {

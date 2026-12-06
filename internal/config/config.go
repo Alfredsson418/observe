@@ -75,6 +75,7 @@ func (r Rule) What() string {
 // Config is the whole settings file.
 type Config struct {
 	Colours   bool              `json:"colours"`      // colour rows at all
+	Hostnames bool              `json:"hostnames"`    // show learned names instead of addresses
 	Classes   map[string]Class  `json:"classes"`      // by class id, e.g. "tcp_reset"
 	Palette   []PaletteColour   `json:"palette"`      // colours rules can use
 	Rules     []Rule            `json:"colour_rules"` // first match wins
