@@ -41,6 +41,29 @@ func Devices() ([]Device, error) {
 	return devs, nil
 }
 
+// deviceNetworks returns the address ranges of the interface named name:
+// each of its addresses with its netmask, which say which hosts are on the
+// same link. It returns nil if libpcap can't list interfaces or has none
+// by that name.
+func deviceNetworks(name string) []*net.IPNet {
+	ifs, err := pcap.FindAllDevs()
+	if err != nil {
+		return nil
+	}
+	var out []*net.IPNet
+	for _, i := range ifs {
+		if i.Name != name {
+			continue
+		}
+		for _, a := range i.Addresses {
+			if a.IP != nil && a.Netmask != nil && len(a.IP.Mask(a.Netmask)) > 0 {
+				out = append(out, &net.IPNet{IP: a.IP, Mask: a.Netmask})
+			}
+		}
+	}
+	return out
+}
+
 // DefaultDevice returns the name of the interface most likely to carry real
 // traffic, as chosen by DefaultIndex. It returns an error if libpcap can't
 // list interfaces or there are none.

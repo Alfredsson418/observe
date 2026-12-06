@@ -49,6 +49,7 @@ type Source struct {
 	dns    *analyze.DNSTracker       // matches DNS answers to queries to time them
 	arp    *analyze.ARPTable         // notices an IP address claimed by two MAC addresses
 	stored map[int]pcapfile.ProcInfo // a file's packet processes, by packet number from 0; nil if none
+	nets   []*net.IPNet              // live: the interface's addresses with their netmasks
 
 	handle *pcap.Handle
 	link   layers.LinkType
@@ -72,6 +73,11 @@ func (s *Source) HasProcesses() bool { return s.procs != nil || s.stored != nil 
 // LinkType returns the link-layer type of the packets this source produces,
 // such as Ethernet, which display filters must be compiled for.
 func (s *Source) LinkType() layers.LinkType { return s.link }
+
+// Networks returns the capture interface's addresses with their netmasks,
+// which say which hosts share its link, or nil for a file or an interface
+// libpcap gave none for.
+func (s *Source) Networks() []*net.IPNet { return s.nets }
 
 // OpenFile opens the pcap or pcapng file at path for reading. If filter is
 // not empty, it is applied so only matching packets are read. opt names
@@ -118,7 +124,7 @@ func Open(iface, filter string, opt Options) (*Source, error) {
 		}
 		return nil, errors.New(msg)
 	}
-	s := &Source{name: iface, filter: filter, names: opt.Names, procs: opt.Processes, hosts: analyze.NewHostTable(), tcp: analyze.NewTCPTracker(), dns: analyze.NewDNSTracker(), arp: analyze.NewARPTable(), handle: h, link: h.LinkType(), done: make(chan struct{})}
+	s := &Source{name: iface, filter: filter, names: opt.Names, procs: opt.Processes, hosts: analyze.NewHostTable(), tcp: analyze.NewTCPTracker(), dns: analyze.NewDNSTracker(), arp: analyze.NewARPTable(), nets: deviceNetworks(iface), handle: h, link: h.LinkType(), done: make(chan struct{})}
 	if err := s.setFilter(filter); err != nil {
 		h.Close()
 		return nil, err

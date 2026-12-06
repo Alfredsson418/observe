@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"net"
 	"strings"
 	"sync"
 	"testing"
@@ -16,6 +17,7 @@ type fakeSource struct {
 	name, filter string
 	file         bool
 	procs        bool
+	nets         []*net.IPNet
 	err          error
 
 	once  sync.Once
@@ -58,6 +60,9 @@ func (f *fakeSource) IsFile() bool { return f.file }
 
 // HasProcesses reports whether the test said packets carry processes.
 func (f *fakeSource) HasProcesses() bool { return f.procs }
+
+// Networks returns the interface address ranges the test set, nil if none.
+func (f *fakeSource) Networks() []*net.IPNet { return f.nets }
 
 // fakeOpener returns an Opener that opens fake live captures, recording each
 // one in *opened.

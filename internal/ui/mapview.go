@@ -80,7 +80,7 @@ func (m Model) mapArea() (w, h int) {
 // It returns nothing.
 func (m *Model) refreshMap() {
 	gw := m.gatewayMAC()
-	roles := m.roles(gw)
+	roles := m.roles(gw, m.src.Networks())
 	nm := netMap{gateway: gw, noMACs: true}
 	self := map[string]bool{}
 	var locals []mapNode
@@ -171,39 +171,11 @@ func (m *Model) refreshMap() {
 	}
 	nm.offered, nm.used = m.services(self)
 
-	prev := map[int]widget.Point{}
+	keys := make([]string, len(nm.nodes))
 	for i, n := range nm.nodes {
-		if p, ok := m.mapPos[n.key]; ok {
-			prev[i] = p
-		}
+		keys[i] = n.key // the first is this machine when known: roles sort first
 	}
-	var shape strings.Builder
-	fmt.Fprintf(&shape, "%dx%d", w, h)
-	for _, n := range nm.nodes {
-		shape.WriteString(" " + n.key)
-	}
-	for _, l := range nm.links {
-		fmt.Fprintf(&shape, " %d-%d", l[0], l[1])
-	}
-	if shape.String() == m.mapShape && len(prev) == len(nm.nodes) {
-		nm.pos = make([]widget.Point, len(nm.nodes))
-		for i := range nm.nodes {
-			nm.pos[i] = prev[i]
-		}
-	} else {
-		nm.pos = widget.Layout(len(nm.nodes), nm.links, float64(w)/float64(2*max(h, 1)), prev)
-		m.mapShape = shape.String()
-	}
-	m.mapPos = make(map[string]widget.Point, len(nm.nodes))
-	for i, n := range nm.nodes {
-		m.mapPos[n.key] = nm.pos[i]
-	}
-	if _, ok := index[m.mapPick]; !ok {
-		m.mapPick = ""
-		if len(nm.nodes) > 0 {
-			m.mapPick = nm.nodes[0].key // this machine when known: roles sort first
-		}
-	}
+	nm.pos = m.mapPlot.Place(keys, nm.links, w, h)
 	m.netmap = nm
 }
 
@@ -223,9 +195,7 @@ func (m Model) mapLabel(n mapNode) string {
 }
 
 // mapPicked returns the index of the picked node, or -1 if there is none.
-func (m Model) mapPicked() int {
-	return slices.IndexFunc(m.netmap.nodes, func(n mapNode) bool { return n.key == m.mapPick })
-}
+func (m Model) mapPicked() int { return m.mapPlot.Picked() }
 
 // mapView returns the Map tab as the lines between the title and the
 // status line: the map, with the panel about the picked node at its right
@@ -241,50 +211,18 @@ func (m Model) mapView() string {
 		c.Text((w-runewidth.StringWidth(msg))/2, h/2, msg, c.AddStyle(style.Dim))
 		return m.withPanel(c.View(), w, h)
 	}
-	labelW := graphLabelWidth(w)
-	margin := min(labelW/2, w/4)
-	places := make([][2]int, len(nm.nodes))
-	for i, p := range nm.pos {
-		places[i] = [2]int{margin + int(p.X*float64(max(w-1-2*margin, 0))+0.5), int(p.Y*float64(h-1) + 0.5)}
-	}
-	picked := m.mapPicked()
-	dim := c.AddStyle(style.ListRule)
-	for pass := range 2 { // the picked node's links last, so they show on top
-		for _, l := range nm.links {
-			mine := l[0] == picked || l[1] == picked
-			if mine != (pass == 1) {
-				continue
-			}
-			st := dim
-			if mine {
-				st = -1
-			}
-			a, b := places[l[0]], places[l[1]]
-			c.Line(a[0]*2+1, a[1]*4+2, b[0]*2+1, b[1]*4+2, st)
-		}
-	}
-	styles := map[netRole]int{roleSelf: c.AddStyle(style.Live), roleGateway: c.AddStyle(style.Warn),
+	look := widget.GraphLook{Label: make([]int, len(nm.nodes)), Picked: c.AddStyle(style.SelectedFocused),
+		Line: make([]int, len(nm.links)), Dim: c.AddStyle(style.ListRule)}
+	roleStyle := map[netRole]int{roleSelf: c.AddStyle(style.Live), roleGateway: c.AddStyle(style.Warn),
 		roleLocal: c.AddStyle(style.ListHeader), roleRemote: c.AddStyle(style.ListHeader)}
-	pick := c.AddStyle(style.SelectedFocused)
-	order := make([]int, 0, len(nm.nodes))
-	for i := range nm.nodes {
-		if i != picked {
-			order = append(order, i)
-		}
+	labels := make([]string, len(nm.nodes))
+	for i, n := range nm.nodes {
+		labels[i], look.Label[i] = m.mapLabel(n), roleStyle[n.role]
 	}
-	if picked >= 0 {
-		order = append(order, picked)
+	for i := range nm.links {
+		look.Line[i] = -1
 	}
-	for _, i := range order {
-		label := " " + runewidth.Truncate(m.mapLabel(nm.nodes[i]), labelW, "…") + " "
-		lw := runewidth.StringWidth(label)
-		x, y := freeSpot(c, places[i][0]-lw/2, places[i][1], lw)
-		st := styles[nm.nodes[i].role]
-		if i == picked {
-			st = pick
-		}
-		c.Text(x, y, label, st)
-	}
+	widget.DrawGraph(c, nm.pos, nm.links, labels, m.mapPicked(), graphLabelWidth(w), look)
 	return m.withPanel(c.View(), w, h)
 }
 
@@ -356,8 +294,9 @@ func (m Model) mapPanel(width, n int) []string {
 		for _, warn := range m.mapWarnings(h) {
 			add(bad, " ! %s", warn)
 		}
-		m.serviceLines(add, "Services", m.netmap.offered[h.ip], true)
-		m.serviceLines(add, "Uses", m.netmap.used[h.ip], false)
+		picked := m.mapServicePicked()
+		m.serviceLines(add, "Services", sortedServices(m.netmap.offered[h.ip]), true, picked)
+		m.serviceLines(add, "Uses", sortedServices(m.netmap.used[h.ip]), false, picked)
 	}
 	if m.netmap.hidden > 0 {
 		add(dim, " %d quieter local hosts not shown", m.netmap.hidden)
@@ -370,25 +309,52 @@ func (m Model) mapPanel(width, n int) []string {
 }
 
 // serviceLines adds the lines about services to the panel through add: a
-// heading title, then one line per service, the most used first. offered
-// says they are the host's own (with clients and program) rather than ones
-// it used (with how often).
-func (m Model) serviceLines(add func(func(...string) string, string, ...any), title string, services map[string]*service, offered bool) {
+// heading title, then one line per service in order. offered says they are
+// the host's own (with clients and program) rather than ones it used (with
+// how often). The service picked (nil for none) is marked with › and
+// highlighted.
+func (m Model) serviceLines(add func(func(...string) string, string, ...any), title string, services []*service, offered bool, picked *service) {
 	if len(services) == 0 {
 		return
 	}
 	add(style.ListHeader.Render, " %s (%d)", title, len(services))
-	for _, s := range sortedServices(services) {
+	for _, s := range services {
+		st, mark := plain, " "
+		if s == picked {
+			st, mark = style.SelectedFocused.Render, "›"
+		}
 		if !offered {
-			add(plain, "  %-18s ×%d", s.text(), s.conns)
+			add(st, " %s%-18s ×%d", mark, s.text(), s.conns)
 			continue
 		}
 		who := plural(len(s.clients), "client")
 		if s.process != "" {
 			who = s.process + " · " + who
 		}
-		add(plain, "  %-18s %s · %s ago", s.text(), who, durationText(m.mapNow().Sub(s.last).Truncate(time.Second)))
+		add(st, " %s%-18s %s · %s ago", mark, s.text(), who, durationText(m.mapNow().Sub(s.last).Truncate(time.Second)))
 	}
+}
+
+// mapServices returns the picked host's services as tab steps through
+// them: those it offers, then those it uses, each most used first. It
+// returns nil when the picked node is not a host.
+func (m Model) mapServices() []*service {
+	i := m.mapPicked()
+	if i < 0 || m.netmap.nodes[i].host == nil {
+		return nil
+	}
+	ip := m.netmap.nodes[i].host.ip
+	return append(sortedServices(m.netmap.offered[ip]), sortedServices(m.netmap.used[ip])...)
+}
+
+// mapServicePicked returns the service picked with tab, or nil if none is
+// (or the one picked is gone since the map was rebuilt).
+func (m Model) mapServicePicked() *service {
+	services := m.mapServices()
+	if m.mapService < 1 || m.mapService > len(services) {
+		return nil
+	}
+	return services[m.mapService-1]
 }
 
 // plain returns the text in s joined, unstyled: the panel's style for
@@ -437,37 +403,42 @@ func (m Model) openMap() (tea.Model, tea.Cmd) {
 
 // handleMapKey applies key press msg to the Map tab: the keys every view
 // of totals shares do what tableKey says; ↑/↓ (k/j) pick the next or
-// previous node, home/end (g/G) the first or last; enter shows the picked
-// node's traffic. It returns the next model and command.
+// previous node, home/end (g/G) the first or last; tab (l) and shift+tab
+// (h) step through the picked host's services and back to none; enter
+// shows the picked node's traffic, or the picked service's. It returns
+// the next model and command.
 func (m Model) handleMapKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	m.notice = ""
 	if next, cmd, ok := m.tableKey(msg.String()); ok {
 		return next, cmd
 	}
-	n := len(m.netmap.nodes)
-	if n == 0 {
+	if len(m.netmap.nodes) == 0 {
 		return m, nil
 	}
-	i := max(m.mapPicked(), 0)
+	had := m.mapPlot.Pick
 	switch msg.String() {
-	case "up", "k":
-		i--
-	case "down", "j":
-		i++
-	case "home", "g":
-		i = 0
-	case "end", "G":
-		i = n - 1
+	case "tab", "l", "shift+tab", "h":
+		step := 1
+		if msg.String() == "shift+tab" || msg.String() == "h" {
+			step = -1
+		}
+		// 0 is no service; steps wrap around through it.
+		k := len(m.mapServices()) + 1
+		m.mapService = ((m.mapService+step)%k + k) % k
+		return m, nil
 	case "enter":
 		return m.showMapNode()
 	}
-	m.mapPick = m.netmap.nodes[clamp(i, 0, n-1)].key
+	if m.mapPlot.Move(msg.String()) && m.mapPlot.Pick != had {
+		m.mapService = 0
+	}
 	return m, nil
 }
 
 // showMapNode sets the display filter to the picked node's traffic: a
-// host's address, or for the internet (and a gateway known only by MAC)
-// everything through the gateway's MAC address. It goes back to the packet
+// host's address (and the port of the service picked with tab), or for
+// the internet (and a gateway known only by MAC) everything through the
+// gateway's MAC address. It goes back to the packet
 // list, or says why it can't. It returns the updated model.
 func (m Model) showMapNode() (tea.Model, tea.Cmd) {
 	i := m.mapPicked()
@@ -475,8 +446,11 @@ func (m Model) showMapNode() (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	node := m.netmap.nodes[i]
-	expr := ""
-	switch {
+	expr, what := "", m.mapLabel(node)
+	switch s := m.mapServicePicked(); {
+	case s != nil:
+		expr = fmt.Sprintf("host %s and %s port %d", node.host.ip, strings.ToLower(s.transport), s.port)
+		what += " " + s.text()
 	case node.host != nil:
 		expr = "host " + node.host.ip
 	case m.netmap.gateway != "":
@@ -484,14 +458,16 @@ func (m Model) showMapNode() (tea.Model, tea.Cmd) {
 	}
 	f, err := m.compileFilter(expr)
 	if expr == "" || err != nil || f == nil {
-		m.notice, m.noticeErr = "can't filter for "+m.mapLabel(node)+" · esc packets", true
+		m.notice, m.noticeErr = "can't filter for "+what+" · esc packets", true
 		return m, nil
 	}
 	m.mode = modeNormal
 	m.applyFilter(f)
-	m.notice, m.noticeErr = fmt.Sprintf("showing %d packets of %s · / to change", len(m.shown), m.mapLabel(node)), false
+	m.notice, m.noticeErr = fmt.Sprintf("showing %d packets of %s · / to change", len(m.shown), what), false
 	return m, nil
 }
 
 // mapHelp returns the Map tab's key help, fitted to the width.
-func (m Model) mapHelp() string { return m.tableHelp("show its traffic") }
+func (m Model) mapHelp() string {
+	return m.tableHelp("show its traffic", widget.HelpItem{Text: "tab service", Priority: 2})
+}

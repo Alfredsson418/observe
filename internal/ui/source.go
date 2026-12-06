@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"net"
+
 	"github.com/google/gopacket/layers"
 
 	"github.com/Alfredsson418/observe/internal/capture"
@@ -33,6 +35,10 @@ type Source interface {
 	// HasProcesses reports whether packets are tagged with the process on
 	// this machine that sent or receives them.
 	HasProcesses() bool
+	// Networks returns the capture interface's addresses with their
+	// netmasks, or nil for a file: hosts inside them are on the local
+	// link, and the addresses themselves are this machine's.
+	Networks() []*net.IPNet
 }
 
 // Make sure the real capture keeps satisfying Source.

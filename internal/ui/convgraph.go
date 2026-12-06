@@ -158,43 +158,15 @@ func (m *Model) refreshGraph() {
 		}
 	}
 
-	prev := map[int]widget.Point{}
+	keys := make([]string, len(g.nodes))
 	for i, n := range g.nodes {
-		if p, ok := m.graphPos[n.ip]; ok {
-			prev[i] = p
-		}
+		keys[i] = n.ip
 	}
 	links := make([][2]int, len(g.edges))
-	var shape strings.Builder // what the picture depends on
-	fmt.Fprintf(&shape, "%dx%d", w, h)
-	for _, n := range g.nodes {
-		shape.WriteString(" " + n.ip)
-	}
 	for i, e := range g.edges {
 		links[i] = [2]int{e.a, e.b}
-		fmt.Fprintf(&shape, " %d-%d", e.a, e.b)
 	}
-	if shape.String() == m.graphShape && len(prev) == len(g.nodes) {
-		// Nothing moved: keep the picture exactly as it was.
-		g.pos = make([]widget.Point, len(g.nodes))
-		for i := range g.nodes {
-			g.pos[i] = prev[i]
-		}
-	} else {
-		// Cells are about twice as tall as they are wide.
-		g.pos = widget.Layout(len(g.nodes), links, float64(w)/float64(2*max(h-1, 1)), prev)
-		m.graphShape = shape.String()
-	}
-	m.graphPos = make(map[string]widget.Point, len(g.nodes))
-	for i, n := range g.nodes {
-		m.graphPos[n.ip] = g.pos[i]
-	}
-	if _, ok := index[m.graphPick]; !ok {
-		m.graphPick = ""
-		if len(g.nodes) > 0 {
-			m.graphPick = g.nodes[0].ip
-		}
-	}
+	g.pos = m.graphPlot.Place(keys, links, w, h-1) // less the line about the picked host
 	m.graph = g
 }
 
@@ -205,12 +177,6 @@ func (m Model) graphLabel(n graphNode) string {
 		return n.name
 	}
 	return n.ip
-}
-
-// graphPicked returns the index of the picked host in the graph, or -1 if
-// there is none.
-func (m Model) graphPicked() int {
-	return slices.IndexFunc(m.graph.nodes, func(n graphNode) bool { return n.ip == m.graphPick })
 }
 
 // graphView returns the conversations graph as the lines between the
@@ -229,80 +195,29 @@ func (m Model) graphView() string {
 		return c.View() + "\n"
 	}
 
-	labelW := graphLabelWidth(w)
-	margin := min(labelW/2, w/4)
-	places := make([][2]int, len(g.nodes)) // cell column and row per node
-	for i, p := range g.pos {
-		places[i] = [2]int{margin + int(p.X*float64(max(w-1-2*margin, 0))+0.5), int(p.Y*float64(h-2) + 0.5)}
+	look := widget.GraphLook{Label: make([]int, len(g.nodes)), Picked: c.AddStyle(style.SelectedFocused),
+		Line: make([]int, len(g.edges)), Dim: c.AddStyle(style.ListRule)}
+	plain := c.AddStyle(style.ListHeader)
+	labels := make([]string, len(g.nodes))
+	for i, n := range g.nodes {
+		labels[i], look.Label[i] = m.graphLabel(n), plain
 	}
-	picked := m.graphPicked()
-	dim := c.AddStyle(style.ListRule)
-	styles := map[int]int{} // edge index → canvas style id
+	links := make([][2]int, len(g.edges))
 	for i, e := range g.edges {
-		styles[i] = -1
+		links[i], look.Line[i] = [2]int{e.a, e.b}, -1
 		if st, ok := m.list.RowStyle(e.row); ok {
-			styles[i] = c.AddStyle(st)
+			look.Line[i] = c.AddStyle(st)
 		}
 	}
-	draw := func(e graphEdge, st int) {
-		a, b := places[e.a], places[e.b]
-		c.Line(a[0]*2+1, a[1]*4+2, b[0]*2+1, b[1]*4+2, st)
-	}
-	for _, e := range g.edges {
-		if e.a != picked && e.b != picked {
-			draw(e, dim)
-		}
-	}
-	for i, e := range g.edges {
-		if e.a == picked || e.b == picked {
-			draw(e, styles[i])
-		}
-	}
-
-	plain, pick := c.AddStyle(style.ListHeader), c.AddStyle(style.SelectedFocused)
-	order := make([]int, 0, len(g.nodes))
-	for i := range g.nodes {
-		if i != picked {
-			order = append(order, i)
-		}
-	}
-	if picked >= 0 {
-		order = append(order, picked) // last, so nothing covers it
-	}
-	for _, i := range order {
-		label := " " + runewidth.Truncate(m.graphLabel(g.nodes[i]), labelW, "…") + " "
-		lw := runewidth.StringWidth(label)
-		x, y := freeSpot(c, places[i][0]-lw/2, places[i][1], lw)
-		st := plain
-		if i == picked {
-			st = pick
-		}
-		c.Text(x, y, label, st)
-	}
+	widget.DrawGraph(c, g.pos, links, labels, m.graphPlot.Picked(), graphLabelWidth(w), look)
 	return c.View() + "\n" + m.graphInfo()
-}
-
-// freeSpot returns where on c to put a label lw cells wide that belongs at
-// column x of row y: there if those cells are free, otherwise the nearest
-// free place a line or two up or down or half a label sideways, and
-// otherwise there anyway (covering what is in the way). The column is kept
-// on the canvas.
-func freeSpot(c *widget.Canvas, x, y, lw int) (int, int) {
-	w, _ := c.Size()
-	fit := func(x int) int { return clamp(x, 0, max(w-lw, 0)) }
-	for _, d := range [][2]int{{0, 0}, {0, -1}, {0, 1}, {-lw / 2, 0}, {lw / 2, 0}, {0, -2}, {0, 2}, {-lw / 2, -1}, {lw / 2, 1}} {
-		if c.Free(fit(x+d[0]), y+d[1], lw) {
-			return fit(x + d[0]), y + d[1]
-		}
-	}
-	return fit(x), y
 }
 
 // graphInfo returns the line under the graph: the picked host, its place
 // in the busiest-first order, its address, peers, connections, bytes each
 // way and problems, and how many hosts didn't fit, cut to the width.
 func (m Model) graphInfo() string {
-	i := m.graphPicked()
+	i := m.graphPlot.Picked()
 	if i < 0 {
 		return ""
 	}
@@ -331,41 +246,19 @@ func plural(n int, word string) string {
 	return fmt.Sprintf("%d %ss", n, word)
 }
 
-// moveGraphPick picks the host delta places after the picked one in the
-// busiest-first order (before it for a negative delta), stopping at the
-// ends. It returns nothing.
-func (m *Model) moveGraphPick(delta int) {
-	if len(m.graph.nodes) == 0 {
-		return
-	}
-	i := clamp(m.graphPicked()+delta, 0, len(m.graph.nodes)-1)
-	m.graphPick = m.graph.nodes[i].ip
-}
-
 // handleGraphKey applies key, a key press in the conversations graph that
 // isn't one every view of totals shares: ↑/↓ (k/j) pick the next busier or
 // quieter host, and home/end (g/G) the busiest or quietest. It returns the
 // updated model, and false if key is none of these.
 func (m Model) handleGraphKey(key string) (Model, bool) {
-	switch key {
-	case "up", "k":
-		m.moveGraphPick(-1)
-	case "down", "j":
-		m.moveGraphPick(1)
-	case "home", "g":
-		m.moveGraphPick(-len(m.graph.nodes))
-	case "end", "G":
-		m.moveGraphPick(len(m.graph.nodes))
-	default:
-		return m, false
-	}
-	return m, true
+	ok := m.graphPlot.Move(key)
+	return m, ok
 }
 
 // showGraphHost sets the display filter to the picked host's traffic and
 // goes back to the packet list. It returns the updated model.
 func (m Model) showGraphHost() Model {
-	i := m.graphPicked()
+	i := m.graphPlot.Picked()
 	if i < 0 {
 		return m
 	}

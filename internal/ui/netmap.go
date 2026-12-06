@@ -206,20 +206,26 @@ func (t *totals) gatewayMAC() string {
 	return best
 }
 
-// roles decides each host's place in the map: this machine, the gateway
-// (the host that claimed gw, the gateway's MAC address, in ARP), on the
-// local link (it claimed an address in ARP, or was seen with its own MAC
-// address rather than gw's, or, without Ethernet, has a private address)
-// or remote. It returns the role per host IP.
-func (t *totals) roles(gw string) map[string]netRole {
+// roles decides each host's place in the map. It is this machine if a
+// process of ours used it or it is one of the capture interface's
+// addresses (nets, nil for a file). It is the gateway if it claimed gw,
+// the gateway's MAC address, in ARP, or is inside nets and came from gw.
+// It is on the local link if it claimed an address in ARP, was seen with
+// its own MAC address rather than gw's, is inside nets, or, without
+// Ethernet, has a private address. Otherwise it is remote. It returns the
+// role per host IP.
+func (t *totals) roles(gw string, nets []*net.IPNet) map[string]netRole {
 	out := make(map[string]netRole, len(t.hosts))
 	for ip, h := range t.hosts {
+		addr := net.ParseIP(ip)
+		mine := slices.ContainsFunc(nets, func(n *net.IPNet) bool { return n.IP.Equal(addr) })
+		inside := slices.ContainsFunc(nets, func(n *net.IPNet) bool { return n.Contains(addr) })
 		switch {
-		case h.self:
+		case h.self || mine:
 			out[ip] = roleSelf
-		case gw != "" && h.arpMAC == gw:
+		case gw != "" && (h.arpMAC == gw || inside && h.arpMAC == "" && h.mac == gw):
 			out[ip] = roleGateway
-		case h.arpMAC != "", h.mac != "" && h.mac != gw:
+		case h.arpMAC != "", h.mac != "" && h.mac != gw, inside:
 			out[ip] = roleLocal
 		case h.mac == "" && isPrivate(ip):
 			out[ip] = roleLocal

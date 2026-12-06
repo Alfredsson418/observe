@@ -1,7 +1,7 @@
 package ui
 
 import (
-	"maps"
+	"slices"
 	"strings"
 	"testing"
 
@@ -32,27 +32,25 @@ func TestConversationGraph(t *testing.T) {
 	if e := m.graph.edges[0]; e.conns != 2 || e.row.Class != packet.ClassTCPProblem {
 		t.Errorf("line %+v should hold both connections, coloured by the one with a problem", e)
 	}
-	first := m.graphPick
+	first := m.graphPlot.Pick
 	if !strings.Contains(view, "1/2 · "+first) {
 		t.Errorf("the line under the graph should describe the picked host %s:\n%s", first, view)
 	}
 
-	before := maps.Clone(m.graphPos)
+	before := slices.Clone(m.graph.pos)
 	m = send(m, key("down"))
-	if m.graphPick == first || !strings.Contains(stripANSI(m.View()), "2/2 · "+m.graphPick) {
-		t.Fatalf("down should pick the next host, still %s", m.graphPick)
+	if m.graphPlot.Pick == first || !strings.Contains(stripANSI(m.View()), "2/2 · "+m.graphPlot.Pick) {
+		t.Fatalf("down should pick the next host, still %s", m.graphPlot.Pick)
 	}
 	if m = send(m, key("down")); !strings.Contains(stripANSI(m.View()), "2/2") {
 		t.Error("down should stop at the quietest host")
 	}
 	m.refreshTables()
-	for ip, p := range before {
-		if q := m.graphPos[ip]; q != p {
-			t.Errorf("%s moved from %v to %v when nothing changed", ip, p, q)
-		}
+	if !slices.Equal(before, m.graph.pos) {
+		t.Errorf("hosts moved from %v to %v when nothing changed", before, m.graph.pos)
 	}
 
-	picked := m.graphPick
+	picked := m.graphPlot.Pick
 	m = send(m, key("enter"))
 	if m.mode != modeNormal || m.filter.String() != "host "+picked {
 		t.Fatalf("enter should filter to the picked host, got mode %v filter %q", m.mode, m.filter.String())
@@ -71,8 +69,8 @@ func TestConversationGraph(t *testing.T) {
 func TestConversationGraphEmpty(t *testing.T) {
 	m, _ := stoppable(t, 0, nil)
 	m = send(m, key("right"), key("v"), key("down"), key("enter"))
-	if m.mode != modeConversations || m.graphPick != "" {
-		t.Fatalf("mode %v, picked %q", m.mode, m.graphPick)
+	if m.mode != modeConversations || m.graphPlot.Pick != "" {
+		t.Fatalf("mode %v, picked %q", m.mode, m.graphPlot.Pick)
 	}
 	if !strings.Contains(stripANSI(m.View()), "no TCP or UDP conversations yet") {
 		t.Errorf("the empty graph should say so:\n%s", stripANSI(m.View()))

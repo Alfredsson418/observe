@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"net"
 	"strings"
 	"testing"
 	"time"
@@ -79,7 +80,7 @@ func TestMapRoles(t *testing.T) {
 	if gw := m.gatewayMAC(); gw != gwMAC {
 		t.Fatalf("gateway MAC %q, want %q", gw, gwMAC)
 	}
-	roles := m.roles(gwMAC)
+	roles := m.roles(gwMAC, nil)
 	want := map[string]netRole{"192.168.1.10": roleSelf, "192.168.1.1": roleGateway,
 		"192.168.1.20": roleLocal, "93.184.216.34": roleRemote, "1.1.1.1": roleRemote}
 	for ip, role := range want {
@@ -90,8 +91,8 @@ func TestMapRoles(t *testing.T) {
 	if len(m.netmap.nodes) != 4 {
 		t.Fatalf("want this machine, the gateway, the printer and the internet, got %d nodes", len(m.netmap.nodes))
 	}
-	if first := m.netmap.nodes[0]; first.role != roleSelf || m.mapPick != first.key {
-		t.Errorf("this machine should come first and be picked, got %q (picked %q)", first.key, m.mapPick)
+	if first := m.netmap.nodes[0]; first.role != roleSelf || m.mapPlot.Pick != first.key {
+		t.Errorf("this machine should come first and be picked, got %q (picked %q)", first.key, m.mapPlot.Pick)
 	}
 	if in := mapNodeAt(t, m, internetKey); len(in.remote) != 2 {
 		t.Errorf("the internet should hold the 2 remote hosts, got %d", len(in.remote))
@@ -140,15 +141,15 @@ func TestMapView(t *testing.T) {
 
 	m := mapModel(t, 140)
 	m = send(m, key("down"), key("down"))
-	if m.mapPick != "192.168.1.20" {
-		t.Fatalf("two ↓ should pick the printer, got %q", m.mapPick)
+	if m.mapPlot.Pick != "192.168.1.20" {
+		t.Fatalf("two ↓ should pick the printer, got %q", m.mapPlot.Pick)
 	}
 	if view := stripANSI(m.View()); !containsAll(view, "631/tcp IPP", "! address also claimed by") {
 		t.Errorf("the printer's panel should show its service and warning:\n%s", view)
 	}
 	m = send(m, key("G"))
-	if m.mapPick != internetKey {
-		t.Fatalf("G should pick the last node, the internet, got %q", m.mapPick)
+	if m.mapPlot.Pick != internetKey {
+		t.Fatalf("G should pick the last node, the internet, got %q", m.mapPlot.Pick)
 	}
 	if view := stripANSI(m.View()); !containsAll(view, "2 remote hosts", "Busiest", "93.184.216.34") {
 		t.Errorf("the internet's panel should list its hosts:\n%s", view)
@@ -156,5 +157,67 @@ func TestMapView(t *testing.T) {
 	m = send(m, key("g"), key("enter"))
 	if m.mode != modeNormal || m.filter == nil || !strings.Contains(m.notice, "192.168.1.10") {
 		t.Errorf("enter should filter to this machine and show the packets, got mode %v, notice %q", m.mode, m.notice)
+	}
+}
+
+// TestMapRolesByNetwork checks the capture interface's address ranges:
+// its own address is this machine without any process, a quiet host only
+// ever sent to is local, and the router that never answered ARP is the
+// gateway because remote hosts arrive with its MAC address.
+func TestMapRolesByNetwork(t *testing.T) {
+	tl := newTotals()
+	base := time.Unix(1_700_000_000, 0)
+	send := func(src, dst, srcMAC, dstMAC string) {
+		tl.count(packet.Packet{Time: base, Src: src, Dst: dst, SrcMAC: srcMAC, DstMAC: dstMAC, Length: 100})
+	}
+	send("192.168.1.10:5000", "93.184.216.34:443", selfMAC, gwMAC)
+	send("93.184.216.34:443", "192.168.1.10:5000", gwMAC, selfMAC)
+	send("1.1.1.1:53", "192.168.1.10:5001", gwMAC, selfMAC)
+	send("192.168.1.1:53", "192.168.1.10:5002", gwMAC, selfMAC)
+	send("192.168.1.10:5003", "192.168.1.30:80", selfMAC, printerMAC)
+
+	_, lan, _ := net.ParseCIDR("192.168.1.10/24")
+	lan.IP = net.ParseIP("192.168.1.10")
+	gw := tl.gatewayMAC()
+	if gw != gwMAC {
+		t.Fatalf("gateway MAC %q, want %q", gw, gwMAC)
+	}
+	without, with := tl.roles(gw, nil), tl.roles(gw, []*net.IPNet{lan})
+	want := map[string]netRole{"192.168.1.10": roleSelf, "192.168.1.1": roleGateway,
+		"192.168.1.30": roleLocal, "93.184.216.34": roleRemote}
+	for ip, role := range want {
+		if with[ip] != role {
+			t.Errorf("with the interface's network, %s is %v, want %v", ip, with[ip], role)
+		}
+	}
+	if without["192.168.1.1"] == roleGateway || without["192.168.1.10"] == roleSelf {
+		t.Errorf("without it, nothing says which hosts are the gateway and this machine: %v", without)
+	}
+}
+
+// TestMapServiceFilter checks tab steps through the picked host's services
+// and wraps back to none, that picking another host forgets the service,
+// and that enter filters to the picked service.
+func TestMapServiceFilter(t *testing.T) {
+	m := mapModel(t, 140)
+	m = send(m, key("down"), key("down"), key("tab"))
+	if s := m.mapServicePicked(); s == nil || s.text() != "631/tcp IPP" {
+		t.Fatalf("tab on the printer should pick its IPP service, got %+v", s)
+	}
+	if view := stripANSI(m.View()); !strings.Contains(view, "›631/tcp IPP") {
+		t.Errorf("the picked service should be marked:\n%s", view)
+	}
+	if m = send(m, key("tab")); m.mapServicePicked() != nil {
+		t.Error("tab past the last service should pick none")
+	}
+	if m = send(m, key("shift+tab")); m.mapServicePicked() == nil {
+		t.Error("shift+tab from none should pick the last service")
+	}
+	if m = send(m, key("up")); m.mapService != 0 {
+		t.Error("picking another host should forget the service")
+	}
+	m = send(m, key("down"), key("tab"), key("enter"))
+	if m.mode != modeNormal || m.filter == nil || !strings.Contains(m.notice, "631/tcp IPP") {
+		t.Errorf("enter should filter to the service, got mode %v, notice %q", m.mode, m.notice)
 	}
 }

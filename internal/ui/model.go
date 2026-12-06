@@ -113,14 +113,11 @@ type Model struct {
 	convKeys []string
 
 	// The Conversations tab as a graph (v): whether it shows instead of the
-	// table, the graph as last built, where each host was drawn (by
-	// address), what the drawing was laid out for (see refreshGraph), and
-	// the picked host's address.
-	graphOn    bool
-	graph      convGraph
-	graphPos   map[string]widget.Point
-	graphShape string
-	graphPick  string
+	// table, the graph as last built, and its places and picked host (by
+	// address, see widget.Graph).
+	graphOn   bool
+	graph     convGraph
+	graphPlot widget.Graph
 
 	// The Protocols tab: its list, and the protocol on each of its rows.
 	protoList  widget.List
@@ -133,13 +130,12 @@ type Model struct {
 	trafficBack    int64
 	trafficPackets bool
 
-	// The Map tab: the map as last built, where each node was drawn (by
-	// key), what the drawing was laid out for (see refreshMap), and the
-	// picked node's key.
-	netmap   netMap
-	mapPos   map[string]widget.Point
-	mapShape string
-	mapPick  string
+	// The Map tab: the map as last built, its places and picked node (by
+	// key, see widget.Graph), and which of the picked host's services tab
+	// picked (1 for the first; 0 for none).
+	netmap     netMap
+	mapPlot    widget.Graph
+	mapService int
 
 	// The DNS tab: its list, and the name (with its type) on each of the
 	// list's rows.

@@ -1,0 +1,174 @@
+// A picture of nodes joined by lines that stays steady as it is redrawn,
+// with one node picked: what the conversations graph and the network map
+// share.
+
+package widget
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/mattn/go-runewidth"
+)
+
+// Graph is what a picture of nodes and lines keeps between redraws: the
+// nodes' keys in their order, where each was placed (by key), what that
+// placement was for, and the key of the picked node ("" for none). The
+// zero value is ready to use.
+type Graph struct {
+	Pick  string
+	keys  []string
+	pos   map[string]Point
+	shape string
+}
+
+// Place returns where each node goes in a drawing w cells wide and h tall
+// (see Layout): keys names the nodes, in order, and links joins them by
+// index. Nodes drawn before start where they were, and when the nodes, the
+// links and the size are all unchanged nothing moves at all, so the
+// picture only shifts when what it shows does. The picked node stays
+// picked while it is among keys; otherwise the first node is picked. It
+// returns a Point per node.
+func (g *Graph) Place(keys []string, links [][2]int, w, h int) []Point {
+	prev := map[int]Point{}
+	for i, k := range keys {
+		if p, ok := g.pos[k]; ok {
+			prev[i] = p
+		}
+	}
+	var shape strings.Builder // what the picture depends on
+	fmt.Fprintf(&shape, "%dx%d", w, h)
+	for _, k := range keys {
+		shape.WriteString(" " + k)
+	}
+	for _, l := range links {
+		fmt.Fprintf(&shape, " %d-%d", l[0], l[1])
+	}
+	var pos []Point
+	if shape.String() == g.shape && len(prev) == len(keys) {
+		pos = make([]Point, len(keys))
+		for i := range keys {
+			pos[i] = prev[i]
+		}
+	} else {
+		// Cells are about twice as tall as they are wide.
+		pos = Layout(len(keys), links, float64(w)/float64(2*max(h, 1)), prev)
+		g.shape = shape.String()
+	}
+	g.keys = slices.Clone(keys)
+	g.pos = make(map[string]Point, len(keys))
+	for i, k := range keys {
+		g.pos[k] = pos[i]
+	}
+	if !slices.Contains(keys, g.Pick) {
+		g.Pick = ""
+		if len(keys) > 0 {
+			g.Pick = keys[0]
+		}
+	}
+	return pos
+}
+
+// Picked returns the index of the picked node among the keys last placed,
+// or -1 if none is picked.
+func (g Graph) Picked() int { return slices.Index(g.keys, g.Pick) }
+
+// Move applies key, a key press, to the pick: ↑/↓ (k/j) pick the node
+// before or after the picked one, home/end (g/G) the first or last,
+// stopping at the ends. It returns false, changing nothing, if key is none
+// of these.
+func (g *Graph) Move(key string) bool {
+	i, last := g.Picked(), len(g.keys)-1
+	switch key {
+	case "up", "k":
+		i--
+	case "down", "j":
+		i++
+	case "home", "g":
+		i = 0
+	case "end", "G":
+		i = last
+	default:
+		return false
+	}
+	if last >= 0 {
+		g.Pick = g.keys[max(0, min(i, last))]
+	}
+	return true
+}
+
+// GraphLook says how DrawGraph colours a picture, as style ids from
+// Canvas.AddStyle (-1 for the terminal's colour): each node's label, the
+// picked node's label, each line when it touches the picked node, and the
+// other lines.
+type GraphLook struct {
+	Label  []int
+	Picked int
+	Line   []int
+	Dim    int
+}
+
+// DrawGraph draws nodes at places pos (from Graph.Place) joined by links
+// on c, which fills the drawing. Each node is its label from labels, cut
+// to labelW cells and centred on its place, moved a line or two when
+// another label is in the way. The picked node (an index, -1 for none) is
+// drawn last, and so are its lines, so nothing covers them. look gives the
+// colours. It returns nothing.
+func DrawGraph(c *Canvas, pos []Point, links [][2]int, labels []string, picked, labelW int, look GraphLook) {
+	w, h := c.Size()
+	margin := min(labelW/2, w/4)
+	places := make([][2]int, len(pos)) // cell column and row per node
+	for i, p := range pos {
+		places[i] = [2]int{margin + int(p.X*float64(max(w-1-2*margin, 0))+0.5), int(p.Y*float64(h-1) + 0.5)}
+	}
+	for pass := range 2 { // the picked node's lines last
+		for i, l := range links {
+			mine := l[0] == picked || l[1] == picked
+			if mine != (pass == 1) {
+				continue
+			}
+			st := look.Dim
+			if mine {
+				st = look.Line[i]
+			}
+			a, b := places[l[0]], places[l[1]]
+			c.Line(a[0]*2+1, a[1]*4+2, b[0]*2+1, b[1]*4+2, st)
+		}
+	}
+	order := make([]int, 0, len(pos))
+	for i := range pos {
+		if i != picked {
+			order = append(order, i)
+		}
+	}
+	if picked >= 0 && picked < len(pos) {
+		order = append(order, picked)
+	}
+	for _, i := range order {
+		label := " " + runewidth.Truncate(labels[i], labelW, "…") + " "
+		lw := runewidth.StringWidth(label)
+		x, y := freeSpot(c, places[i][0]-lw/2, places[i][1], lw)
+		st := look.Label[i]
+		if i == picked {
+			st = look.Picked
+		}
+		c.Text(x, y, label, st)
+	}
+}
+
+// freeSpot returns where on c to put a label lw cells wide that belongs at
+// column x of row y: there if those cells are free, otherwise the nearest
+// free place a line or two up or down or half a label sideways, and
+// otherwise there anyway (covering what is in the way). The column is kept
+// on the canvas.
+func freeSpot(c *Canvas, x, y, lw int) (int, int) {
+	w, _ := c.Size()
+	fit := func(x int) int { return max(0, min(x, max(w-lw, 0))) }
+	for _, d := range [][2]int{{0, 0}, {0, -1}, {0, 1}, {-lw / 2, 0}, {lw / 2, 0}, {0, -2}, {0, 2}, {-lw / 2, -1}, {lw / 2, 1}} {
+		if c.Free(fit(x+d[0]), y+d[1], lw) {
+			return fit(x + d[0]), y + d[1]
+		}
+	}
+	return fit(x), y
+}
