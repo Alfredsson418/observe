@@ -27,12 +27,7 @@ type procStat struct {
 	packets        int
 	bytes          int // all bytes, sent or received
 	sent, received int // bytes; both 0 for packets without a process
-
-	// Bytes per second of packet time over the last sparkSeconds seconds,
-	// for the rate and the activity graph, as a ring indexed by second;
-	// secs says which second each slot holds.
-	recent [sparkSeconds]int
-	secs   [sparkSeconds]int64
+	activity           // bytes per second lately, for the rate and the graph
 }
 
 // add counts packet p, which belongs to s.
@@ -47,60 +42,7 @@ func (s *procStat) add(p packet.Packet) {
 			s.received += p.Length
 		}
 	}
-	sec := p.Time.Unix()
-	i := int(sec % sparkSeconds)
-	if s.secs[i] != sec {
-		s.secs[i], s.recent[i] = sec, 0
-	}
-	s.recent[i] += p.Length
-}
-
-// bytesAt returns the bytes s had in second sec (Unix time), 0 if none or
-// if that second is no longer held.
-func (s *procStat) bytesAt(sec int64) int {
-	i := int(sec % sparkSeconds)
-	if sec < 0 || s.secs[i] != sec {
-		return 0
-	}
-	return s.recent[i]
-}
-
-// rate returns s's average bytes per second over the rateWindow seconds up
-// to now, a Unix time in seconds.
-func (s *procStat) rate(now int64) int {
-	total := 0
-	for sec := now - rateWindow + 1; sec <= now; sec++ {
-		total += s.bytesAt(sec)
-	}
-	return total / rateWindow
-}
-
-// sparkLevels are the bars of the activity graph, lowest first.
-var sparkLevels = []rune("▁▂▃▄▅▆▇█")
-
-// spark returns s's activity graph: sparkCells bars for the sparkSeconds
-// seconds up to now (a Unix time in seconds), oldest on the left, each the
-// bytes of its few seconds scaled to the busiest bar of the graph. Bars with
-// no traffic are blank.
-func (s *procStat) spark(now int64) string {
-	per := int64(sparkSeconds / sparkCells)
-	sums := make([]int, sparkCells)
-	top := 0
-	for c := range sums {
-		start := now - sparkSeconds + 1 + int64(c)*per
-		for sec := start; sec < start+per; sec++ {
-			sums[c] += s.bytesAt(sec)
-		}
-		top = max(top, sums[c])
-	}
-	out := make([]rune, sparkCells)
-	for c, n := range sums {
-		out[c] = ' '
-		if n > 0 {
-			out[c] = sparkLevels[min(n*len(sparkLevels)/(top+1), len(sparkLevels)-1)]
-		}
-	}
-	return string(out)
+	s.activity.add(p.Time, p.Length)
 }
 
 // countProcess adds packet p to the per-program totals. It returns

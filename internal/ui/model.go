@@ -31,7 +31,10 @@ const (
 	modeOptions                   // the analysis options popup is open
 	modeProcesses                 // the Processes tab replaces the list
 	modeConversations             // the Conversations tab replaces the list
+	modeProtocols                 // the Protocols tab replaces the list
+	modeTraffic                   // the Traffic tab replaces the list
 	modeNames                     // the DNS tab replaces the list
+	modeMap                       // the Map tab replaces the list
 )
 
 // Model is the whole UI state: the packet list, the detail pane, the view
@@ -85,7 +88,7 @@ type Model struct {
 	cache      *pcapfile.Cache
 	cacheAdded int
 
-	// The totals the Processes, Conversations and DNS tabs show: of the
+	// The totals the tabs other than Packets show: of the
 	// packets that pass the display filter, or of all when there is none.
 	// While a filter is set, everything keeps the totals of all packets,
 	// so clearing the filter brings them back.
@@ -118,6 +121,25 @@ type Model struct {
 	graphPos   map[string]widget.Point
 	graphShape string
 	graphPick  string
+
+	// The Protocols tab: its list, and the protocol on each of its rows.
+	protoList  widget.List
+	protoNames []string
+
+	// The Traffic tab: seconds per dot (an index into trafficZooms), how
+	// many seconds before the latest the chart ends, and whether it shows
+	// packets rather than bytes.
+	trafficZoom    int
+	trafficBack    int64
+	trafficPackets bool
+
+	// The Map tab: the map as last built, where each node was drawn (by
+	// key), what the drawing was laid out for (see refreshMap), and the
+	// picked node's key.
+	netmap   netMap
+	mapPos   map[string]widget.Point
+	mapShape string
+	mapPick  string
 
 	// The DNS tab: its list, and the name (with its type) on each of the
 	// list's rows.
@@ -269,8 +291,14 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.handleProcessesKey(msg)
 	case modeConversations:
 		return m.handleConversationsKey(msg)
+	case modeProtocols:
+		return m.handleProtocolsKey(msg)
+	case modeTraffic:
+		return m.handleTrafficKey(msg)
 	case modeNames:
 		return m.handleNamesKey(msg)
+	case modeMap:
+		return m.handleMapKey(msg)
 	}
 	m.notice = ""
 

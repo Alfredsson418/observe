@@ -31,17 +31,19 @@ internal/packet/            what one packet is; imports nothing of ours (but pac
   decode.go                 Class, classify; Summarize fills list columns; Details()/Hex() for the detail pane
   dns.go                    DNSInfo (Packet.DNS), NewDNSInfo; Millis
   tls.go                    ServerName: the SNI in a TLS Client Hello
+  arp.go                    ARPInfo (Packet.ARP), NewARPInfo
   addr.go                   Addrs: a decoded packet's IP addresses
   services.go               PortNames: port → name from overrides, then /etc/services
   globals.go                DefaultSnaplen, MaxSnaplen, ServicesPath
   packettest/               test helpers: Build, Decode, Sample, Tagged, Names (only tests import it)
 internal/filter/
   filter.go                 Filter: matched against held packets (nil matches all); Kernel/Userspace split it
-  expr.go                   filter syntax: BPF plus "process NAME", "pid N" and "problem [WORDS]"
+  expr.go                   filter syntax: BPF plus "process NAME", "pid N", "problem [WORDS]" and "protocol NAME"
 internal/analyze/           follows the traffic in order; each tracker is owned by one Run
   hosts.go                  HostTable: names IPs from DNS answers and TLS SNI
   tcp.go                    TCPTracker: TCP problems into Packet.Problem, ACK round trips into Packet.RTT
   dns.go                    DNSTracker: times DNS answers against their queries
+  arp.go                    ARPTable: an IP address claimed by a second MAC address (Duplicate IP address)
   globals.go                how much the trackers remember; outOfOrderTime
 internal/pcapfile/
   save.go                   Save: packets to a new file (never overwrites); .pcap/.cap classic, else pcapng
@@ -71,6 +73,11 @@ internal/ui/
   convview.go               the Conversations tab: traffic per TCP/UDP connection, enter filters to it
   convgraph.go              the Conversations tab as a graph of hosts (v): refreshGraph, graphView, picking a host
   dnsview.go                the DNS tab: names looked up, addresses, answer times; enter filters to them
+  protoview.go              the Protocols tab: traffic per Proto name, share and rate; enter filters to it
+  activity.go               activity: bytes per second over the last minute (rate, sparkline) for the tabs
+  traffic.go                the Traffic tab: timeline (per-second ring in totals) and its chart, zoom and scroll
+  netmap.go                 what the Map tab knows: hosts, MACs and ARP in totals, gatewayMAC, roles, services
+  mapview.go                the Map tab: refreshMap (nodes, links, steady layout), the drawing and panel, keys
   tables.go                 the tabs (tabs, switchTab, tabBar) and what the views of totals share: totals, tableList, tableKey
   columns.go                the packet list's columns: columnInfo, the user's choice and order, widths, cells
   mouse.go                  scrollWheel: the mouse wheel as arrow keys
@@ -152,7 +159,7 @@ no screen goes in `ui/widget`.
    drops still teach names and keep connections whole. File processes are
    matched by index, so when a file has them the whole filter runs in
    userspace: a kernel BPF filter would skip packets and shift the indexes.
-6. The Processes, Conversations and DNS tabs count packets as `drain`
+6. The tabs other than Packets count packets as `drain`
    receives them, paused or not, into `totals` (embedded in `Model`), and
    rebuild their rows from those (`refreshTables`); they don't read
    `packets`, so `c` must clear their totals too. With a display filter set,

@@ -15,24 +15,35 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 )
 
-// totals are what the Processes, Conversations and DNS tabs count: per
-// program, per connection (by convKey) and per DNS name and type.
+// totals are what the tabs other than Packets count: per program, per
+// connection (by convKey), per protocol name, per DNS name and type, and
+// per second.
 type totals struct {
-	procs map[string]*procStat
-	convs map[string]*convStat
-	names map[string]*nameStat
+	procs    map[string]*procStat
+	convs    map[string]*convStat
+	protos   map[string]*protoStat
+	names    map[string]*nameStat
+	timeline *timeline            // per second, for the Traffic tab
+	hosts    map[string]*hostStat // by IP address, for the Map tab
+	macs     macIPs
+	arp      map[string]*arpAsk // ARP requests by the address asked for
 }
 
 // newTotals returns totals that have counted nothing.
 func newTotals() totals {
-	return totals{procs: map[string]*procStat{}, convs: map[string]*convStat{}, names: map[string]*nameStat{}}
+	return totals{procs: map[string]*procStat{}, convs: map[string]*convStat{},
+		protos: map[string]*protoStat{}, names: map[string]*nameStat{}, timeline: &timeline{},
+		hosts: map[string]*hostStat{}, macs: macIPs{}, arp: map[string]*arpAsk{}}
 }
 
 // count adds packet p to every total. It returns nothing.
 func (t *totals) count(p packet.Packet) {
 	t.countProcess(p)
 	t.countConversation(p)
+	t.countProtocol(p)
 	t.countName(p)
+	t.countTraffic(p)
+	t.countHosts(p)
 }
 
 // retally makes the tabs' totals follow the display filter, which has just
@@ -77,8 +88,12 @@ func (m *Model) refreshTables() {
 		m.refreshProcesses()
 	case modeConversations:
 		m.refreshConversations()
+	case modeProtocols:
+		m.refreshProtocols()
 	case modeNames:
 		m.refreshNames()
+	case modeMap:
+		m.refreshMap()
 	}
 }
 
@@ -106,13 +121,14 @@ func (m *Model) leaveOverlay() {
 }
 
 // tabs returns the screen's tabs in order: the packet list, the process
-// view when the capture knows processes, the conversations view and the
-// DNS view.
+// view when the capture knows processes, then the conversations,
+// protocols, DNS, traffic and map views.
 func (m Model) tabs() []mode {
+	tabs := []mode{modeNormal}
 	if m.src.HasProcesses() {
-		return []mode{modeNormal, modeProcesses, modeConversations, modeNames}
+		tabs = append(tabs, modeProcesses)
 	}
-	return []mode{modeNormal, modeConversations, modeNames}
+	return append(tabs, modeConversations, modeProtocols, modeNames, modeTraffic, modeMap)
 }
 
 // tabNames are each tab's name on the tab bar, in full and short for
@@ -121,7 +137,10 @@ var tabNames = map[mode][2]string{
 	modeNormal:        {"Packets", "Pkts"},
 	modeProcesses:     {"Processes", "Procs"},
 	modeConversations: {"Conversations", "Conns"},
+	modeProtocols:     {"Protocols", "Protos"},
 	modeNames:         {"DNS", "DNS"},
+	modeTraffic:       {"Traffic", "Traffic"},
+	modeMap:           {"Map", "Map"},
 }
 
 // switchTab moves delta tabs along (−1 left, 1 right), wrapping around at
@@ -135,8 +154,14 @@ func (m Model) switchTab(delta int) (tea.Model, tea.Cmd) {
 		return m.openProcesses()
 	case modeConversations:
 		return m.openConversations()
+	case modeProtocols:
+		return m.openProtocols()
+	case modeTraffic:
+		return m.openTraffic()
 	case modeNames:
 		return m.openNames()
+	case modeMap:
+		return m.openMap()
 	}
 	m.mode = modeNormal
 	return m, nil

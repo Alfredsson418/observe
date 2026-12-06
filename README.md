@@ -74,19 +74,23 @@ title.
 The title line has tabs: **Packets** (the packet list), **Processes**
 (traffic per program; only for captures that know processes, see
 [Processes](#processes)), **Conversations** (traffic per connection, see
-[Conversations](#conversations)) and **DNS** (names looked up, see
-[DNS](#dns)). The tab on screen is highlighted and in brackets. `←`/`→`
+[Conversations](#conversations)), **Protocols** (traffic per protocol, see
+[Protocols](#protocols)), **DNS** (names looked up, see
+[DNS](#dns)), **Traffic** (bytes per second over time, see
+[Traffic](#traffic)) and **Map** (the local network, see [Map](#map)). The
+tab on screen is highlighted and in brackets. `←`/`→`
 switch tabs, wrapping around at the ends; `esc` goes back to Packets. On
-narrow screens the tab names are shortened (Pkts, Procs, Conns, DNS).
+narrow screens the tab names are shortened (Pkts, Procs, Conns, Protos, DNS,
+Traffic, Map).
 
-The Processes, Conversations and DNS tabs share their keys: `↑`/`↓` (and the
+The other tabs share their keys: `↑`/`↓` (and the
 other movement keys of the packet list) select a row, `enter` sets the
 display filter to the selected row's traffic and goes back to Packets, and
 `q`, `b`, `s`, `o` (options) and `/` (display filter) work as in the packet
 list. The options popup and the filter field open over the tab you are on,
 and closing them brings you back to it, with any change already applied. Their totals cover every packet
 since the capture started or was cleared (`c`), and update as packets
-arrive.
+arrive. The Traffic and Map tabs have keys of their own, below.
 
 The display filter (`/`) applies to these tabs too: while one is set, they
 count only the packets that pass it, and the title line shows the filter on
@@ -150,7 +154,7 @@ root.
 <h3 id="memory">Memory and the disk cache</h3>
 
 observe keeps the newest 20,000 packets in memory by default; older ones are
-dropped from the list (the Processes, Conversations and DNS tabs still count
+dropped from the list (the other tabs still count
 them). Change the limit with `max_packets` in the settings file (1,000 to
 10,000,000) or the "Keep in memory" row in the options popup, where `←`/`→`
 step through 1,000, 5,000, 10,000, 20,000, 50,000 and so on up to 10,000,000.
@@ -243,7 +247,7 @@ with `esc` (or `o` when not typing in a field). On short terminals the popup scr
 the popup, changed column, memory, colour and host-name settings are saved to the settings file (below); the
 display filter is not saved.
 
-<h2>Settings file</h2>
+<h2 id="settings-file">Settings file</h2>
 
 observe keeps its settings in `~/.config/observe/config.jsonc`
 (`$XDG_CONFIG_HOME/observe/config.jsonc` if that is set; under `sudo`, the file in
@@ -290,6 +294,10 @@ additions:
 - `problem` matches packets with a [TCP problem](#tcp-problems); `problem`
   followed by words matches problems containing them, in any case:
   `problem retransmission`, `problem dup ack`, `problem zero window`.
+- `protocol NAME` matches packets whose Proto column is NAME, in any case:
+  `protocol dns`, `protocol "TLS"`. Proto names come from port numbers (see
+  [Settings file](#settings-file)), so BPF can't express them. BPF's own
+  `proto` (`ip proto 17`) still works as BPF.
 
 Mix them with BPF using `and`, `or`, `not` and parentheses:
 `process chrome and tcp port 443`, `udp and not process mDNSResponder`. When a
@@ -298,14 +306,14 @@ filter uses them, each BPF part must be complete on its own: write
 
 - **Capture filter** (`-f`, trailing arguments, or the setup screen) decides which
   packets are captured at all. Packets it rejects are never seen. With
-  `process`, `pid` or `problem`, the plain BPF parts still run in the kernel
+  `process`, `pid`, `problem` or `protocol`, the plain BPF parts still run in the kernel
   and observe drops the other packets as they arrive.
 - **Display filter** (`/` in the packet view) only hides rows. Every packet is
   kept, and changing or clearing the filter brings hidden packets back. It also
   applies to packets that arrive later. The expression is checked as you type;
   an empty filter shows everything. While a display filter is set, the title bar
   shows it and the status line says how many packets are shown. The
-  Processes, Conversations and DNS tabs follow it too (see [Tabs](#tabs)).
+  other tabs follow it too (see [Tabs](#tabs)).
   The status-line counters and saving (`w`) still cover all packets, hidden
   ones included.
 <h2 id="processes">Processes</h2>
@@ -394,6 +402,24 @@ how many quieter ones it left out. Hosts stay where they are while only the
 traffic changes; they move a little when a host or link comes or goes, or
 the screen is resized.
 
+<h2 id="protocols">Protocols</h2>
+
+The Protocols tab shows the traffic per protocol, the names in the packet
+list's Proto column, busiest first:
+
+| Column | Meaning |
+| --- | --- |
+| Protocol | the Proto name, e.g. `TLS`, `DNS`, `SSH` or `ARP` |
+| Transport | TCP, UDP, both (`TCP/UDP`) or `–` for neither |
+| Packets, Bytes | in all |
+| Share | a bar and the percentage of all bytes |
+| Rate | bytes per second over the last 5 seconds |
+| Last minute | a small graph of the last 60 seconds |
+
+Rows are coloured like the protocol's packets, so colour rules by protocol
+apply. `enter` sets the display filter to `protocol NAME` for the
+highlighted row and goes back to the list.
+
 <h2 id="dns">DNS</h2>
 
 The DNS tab shows the names looked up with DNS, one row per name and record
@@ -418,6 +444,57 @@ rather than answering questions.
 `enter` sets the display filter to the traffic to and from the highlighted
 name's addresses (up to 8) and goes back to the list. Lookups sent over DNS
 over HTTPS or TLS are encrypted, so they don't appear here.
+
+<h2 id="traffic">Traffic</h2>
+
+The Traffic tab charts bytes per second over time, with the scale at the
+left and the time along the bottom, so bursts and stalls show at a glance. A
+`▲` under the chart marks seconds with a [TCP problem](#tcp-problems) or a
+reset, which shows when trouble started. The line under the chart gives the
+peak (and when), the average and the latest rate.
+
+| Key | Action |
+| --- | --- |
+| `u` | switch between bytes and packets per second |
+| `+` / `-` | zoom in and out: 1, 2, 5, 10, 15 or 30 seconds per dot |
+| `[` / `]` | move back and forward in time by half a screen |
+| `G` / `End` | back to the latest second |
+
+It keeps the last hour. Live captures use the clock, so the chart moves on
+when no packets come; files use packet time.
+
+<h2 id="map">Map</h2>
+
+The Map tab draws the local network: this machine (green), the gateway
+(yellow) and the other hosts on the link, with everything beyond the
+gateway as one **internet** node. Lines join each local host to the gateway
+and hosts that talked to each other directly.
+
+observe works it out from the traffic, without sending anything:
+
+- A host is on the local link if it answered ARP, or its packets came from
+  its own Ethernet address.
+- The gateway is the Ethernet address that many other addresses arrive
+  with: the router forwards everything from the internet. Its IP address
+  shows once it answers ARP.
+- Without Ethernet (loopback, VPN tunnels) private addresses count as local
+  and the panel says the map is by address only.
+
+`↑`/`↓` (`k`/`j`, `g`/`G` for the first and last) pick a host. The panel at
+the right (under the map on narrow screens) shows:
+
+- its address, MAC address, name and role, and bytes sent and received
+- **Services**: ports it accepted connections on, with the program (on this
+  machine), how many clients and when last used
+- **Uses**: services on other hosts it connected to
+- warnings: its address claimed by another MAC address in ARP (also marked
+  `Duplicate IP address` on the ARP packet, see `problem`), and ARP requests
+  it sent that nobody answered
+- for the internet, its busiest remote hosts
+
+`enter` sets the display filter to the picked host (`host IP`; for the
+internet, `ether host` and the gateway's MAC) and goes back to the list. At
+most 40 hosts are drawn; the panel says how many quieter ones were left out.
 
 <h2 id="tcp-problems">TCP problems</h2>
 

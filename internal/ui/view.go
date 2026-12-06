@@ -95,8 +95,14 @@ func (m Model) View() string {
 		} else {
 			b.WriteString(m.convList.View() + "\n")
 		}
+	case modeProtocols:
+		b.WriteString(m.protoList.View() + "\n")
 	case modeNames:
 		b.WriteString(m.nameList.View() + "\n")
+	case modeTraffic:
+		b.WriteString(m.trafficView() + "\n")
+	case modeMap:
+		b.WriteString(m.mapView() + "\n")
 	default:
 		b.WriteString(m.list.View() + "\n")
 	}
@@ -154,8 +160,14 @@ func (m Model) bottomLine() string {
 		line = style.Dim.Render(m.processesHelp())
 	case m.mode == modeConversations:
 		line = style.Dim.Render(m.conversationsHelp())
+	case m.mode == modeProtocols:
+		line = style.Dim.Render(m.protocolsHelp())
 	case m.mode == modeNames:
 		line = style.Dim.Render(m.namesHelp())
+	case m.mode == modeTraffic:
+		line = style.Dim.Render(m.trafficHelp())
+	case m.mode == modeMap:
+		line = style.Dim.Render(m.mapHelp())
 	default:
 		line = style.Dim.Render(m.helpLine())
 	}

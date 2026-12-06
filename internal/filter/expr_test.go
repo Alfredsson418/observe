@@ -125,3 +125,38 @@ func TestProblemFilter(t *testing.T) {
 		t.Errorf("kernel part %q, want (tcp port 443)", k)
 	}
 }
+
+// TestProtocolFilter checks the "protocol" term: it matches the Proto
+// column exactly, in any case, mixes with BPF (which keeps its own
+// "proto"), and keeps its plain BPF part for the kernel.
+func TestProtocolFilter(t *testing.T) {
+	tcp, dns := packettest.Sample(t) // Proto TLS and DNS
+	mdns := dns
+	mdns.Proto = "MDNS"
+	for expr, want := range map[string][3]bool{
+		"protocol dns":                {false, true, false},
+		"PROTOCOL Tls":                {true, false, false},
+		`protocol "dns"`:              {false, true, false},
+		"not protocol dns":            {true, false, true},
+		"udp and protocol dns":        {false, true, false},
+		"protocol tls or ip proto 17": {true, true, true},
+	} {
+		f, err := New(expr, layers.LinkTypeEthernet)
+		if err != nil {
+			t.Fatalf("%q: %v", expr, err)
+		}
+		if got := [3]bool{f.Match(tcp), f.Match(dns), f.Match(mdns)}; got != want {
+			t.Errorf("%q matched %v, want %v", expr, got, want)
+		}
+	}
+	if _, err := New("protocol", layers.LinkTypeEthernet); err == nil || !strings.Contains(err.Error(), "needs a name") {
+		t.Errorf("a bare protocol should say what it needs, got %v", err)
+	}
+	f, err := New("tcp port 443 and protocol tls", layers.LinkTypeEthernet)
+	if err != nil || f.Kernel() != "(tcp port 443)" || !f.Userspace() {
+		t.Errorf("kernel part %q (%v)", f.Kernel(), err)
+	}
+	if f, err := New("ip proto 17", layers.LinkTypeEthernet); err != nil || f.Userspace() {
+		t.Errorf("BPF's proto should stay plain BPF (%v)", err)
+	}
+}

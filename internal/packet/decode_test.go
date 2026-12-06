@@ -60,7 +60,9 @@ func TestSummarizeDNS(t *testing.T) {
 	}
 }
 
-// TestSummarizeARP checks that an ARP request reads "Who has X? Tell Y".
+// TestSummarizeARP checks that an ARP request reads "Who has X? Tell Y",
+// with its details in Packet.ARP and the Ethernet addresses in SrcMAC and
+// DstMAC.
 func TestSummarizeARP(t *testing.T) {
 	data := packettest.Build(t,
 		&layers.Ethernet{SrcMAC: packettest.MACA, DstMAC: layers.EthernetBroadcast, EthernetType: layers.EthernetTypeARP},
@@ -74,6 +76,10 @@ func TestSummarizeARP(t *testing.T) {
 	p := packettest.Decode(data)
 	if p.Proto != "ARP" || p.Info != "Who has 192.168.1.1? Tell 192.168.1.10" {
 		t.Fatalf("got proto=%q info=%q", p.Proto, p.Info)
+	}
+	want := packet.ARPInfo{SenderMAC: packettest.MACA.String(), SenderIP: "192.168.1.10", TargetMAC: "00:00:00:00:00:00", TargetIP: "192.168.1.1"}
+	if p.ARP == nil || *p.ARP != want || p.SrcMAC != packettest.MACA.String() || p.DstMAC != "ff:ff:ff:ff:ff:ff" {
+		t.Fatalf("ARP details %+v, MACs %q → %q", p.ARP, p.SrcMAC, p.DstMAC)
 	}
 }
 

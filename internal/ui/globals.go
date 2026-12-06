@@ -45,6 +45,14 @@ const (
 	// maxGraphNodes is the most hosts the conversations graph draws; the
 	// quietest are left out beyond it, and sooner on small screens.
 	maxGraphNodes = 40
+	// shareBarCells is how wide the Protocols tab's share bar is.
+	shareBarCells = 10
+	// timelineSeconds is how far back the Traffic tab can show, in
+	// seconds; trafficLabelWidth is how wide its scale is, and
+	// trafficTickCells how many cells apart its time labels are.
+	timelineSeconds   = 3600
+	trafficLabelWidth = 12
+	trafficTickCells  = 12
 	// minGraphLabel and maxGraphLabel bound how wide a host's label in the
 	// graph gets (the minimum fits an IPv4 address), and graphLabelRoom
 	// is how many label-sized areas of the screen each host gets, which
@@ -52,6 +60,16 @@ const (
 	minGraphLabel  = 15
 	maxGraphLabel  = 24
 	graphLabelRoom = 8
+	// maxMapHosts is how many hosts (and ARP questions, and addresses per
+	// MAC address) the Map tab remembers; beyond it the least recently
+	// seen are forgotten.
+	maxMapHosts = 5000
+	// The Map tab's panel goes at the right of the map, at most
+	// mapPanelMax cells wide, when the screen is at least mapSidePanelMin
+	// wide, and otherwise under it, mapPanelLines lines tall.
+	mapSidePanelMin = 100
+	mapPanelMax     = 46
+	mapPanelLines   = 8
 )
 
 // maxPacketSteps are the memory limits ←/→ step through in the options

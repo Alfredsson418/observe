@@ -47,6 +47,7 @@ type Source struct {
 	hosts  *analyze.HostTable        // names learned from the traffic, for SrcHost and DstHost
 	tcp    *analyze.TCPTracker       // follows TCP connections to find problems
 	dns    *analyze.DNSTracker       // matches DNS answers to queries to time them
+	arp    *analyze.ARPTable         // notices an IP address claimed by two MAC addresses
 	stored map[int]pcapfile.ProcInfo // a file's packet processes, by packet number from 0; nil if none
 
 	handle *pcap.Handle
@@ -86,7 +87,7 @@ func OpenFile(path, filter string, opt Options) (*Source, error) {
 	}
 	// A damaged comment section only costs the processes, not the file.
 	stored, _ := pcapfile.ReadProcesses(path)
-	s := &Source{name: path, filter: filter, file: true, names: opt.Names, procs: opt.Processes, stored: stored, hosts: analyze.NewHostTable(), tcp: analyze.NewTCPTracker(), dns: analyze.NewDNSTracker(), handle: h, link: h.LinkType(), done: make(chan struct{})}
+	s := &Source{name: path, filter: filter, file: true, names: opt.Names, procs: opt.Processes, stored: stored, hosts: analyze.NewHostTable(), tcp: analyze.NewTCPTracker(), dns: analyze.NewDNSTracker(), arp: analyze.NewARPTable(), handle: h, link: h.LinkType(), done: make(chan struct{})}
 	if err := s.setFilter(filter); err != nil {
 		h.Close()
 		return nil, err
@@ -117,7 +118,7 @@ func Open(iface, filter string, opt Options) (*Source, error) {
 		}
 		return nil, errors.New(msg)
 	}
-	s := &Source{name: iface, filter: filter, names: opt.Names, procs: opt.Processes, hosts: analyze.NewHostTable(), tcp: analyze.NewTCPTracker(), dns: analyze.NewDNSTracker(), handle: h, link: h.LinkType(), done: make(chan struct{})}
+	s := &Source{name: iface, filter: filter, names: opt.Names, procs: opt.Processes, hosts: analyze.NewHostTable(), tcp: analyze.NewTCPTracker(), dns: analyze.NewDNSTracker(), arp: analyze.NewARPTable(), handle: h, link: h.LinkType(), done: make(chan struct{})}
 	if err := s.setFilter(filter); err != nil {
 		h.Close()
 		return nil, err
@@ -205,6 +206,7 @@ func (s *Source) Run(out chan<- packet.Packet) {
 		s.hosts.Observe(&p, pkt) // also from packets the filter drops
 		s.tcp.Check(&p, pkt)     // likewise, to follow whole connections
 		s.dns.Check(&p)          // and to see every query
+		s.arp.Check(&p)          // and every address claimed
 		if !s.keep.Match(p) {
 			continue
 		}

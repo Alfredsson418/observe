@@ -1,6 +1,7 @@
 // Package analyze follows the traffic as a capture reads it, to add what
 // no single packet says: names for addresses (HostTable), TCP problems and
-// round trips (TCPTracker), and DNS answer times (DNSTracker). Each is fed
+// round trips (TCPTracker), DNS answer times (DNSTracker), and addresses
+// claimed by two machines (ARPTable). Each is fed
 // every packet in order and is not safe for concurrent use.
 package analyze
 

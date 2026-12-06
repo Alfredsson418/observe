@@ -26,3 +26,7 @@ const maxDNSQueries = 10000
 // retransmission waits at least a round trip; reordering in the network
 // takes much less.
 const outOfOrderTime = 3 * time.Millisecond
+
+// maxARPEntries is how many IP addresses a capture remembers the MAC
+// address of from ARP; beyond it the oldest are forgotten.
+const maxARPEntries = 10000

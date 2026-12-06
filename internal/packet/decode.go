@@ -79,7 +79,7 @@ func classify(p *Packet, pkt gopacket.Packet) Class {
 }
 
 // Summarize fills in p's list columns (Src, Dst, Proto, Transport, Info,
-// TTL and Flags), its TCP/UDP ports and its Class from pkt, the decoded form of p.Data,
+// TTL and Flags), its MAC addresses, DNS and ARP details, its TCP/UDP ports and its Class from pkt, the decoded form of p.Data,
 // naming ports with names. Each layer it recognizes overrides the less
 // specific one before it, so a DNS packet ends up as "DNS" rather than "UDP"
 // or "IPv4". It changes p in place and returns nothing.
@@ -88,6 +88,7 @@ func Summarize(p *Packet, pkt gopacket.Packet, names *PortNames) {
 
 	if eth, ok := pkt.LinkLayer().(*layers.Ethernet); ok {
 		p.Src, p.Dst = eth.SrcMAC.String(), eth.DstMAC.String()
+		p.SrcMAC, p.DstMAC = p.Src, p.Dst
 		p.Proto = eth.EthernetType.String()
 	}
 
@@ -116,6 +117,7 @@ func Summarize(p *Packet, pkt gopacket.Packet, names *PortNames) {
 		} else {
 			p.Info = fmt.Sprintf("%s is at %s", sip, net.HardwareAddr(arp.SourceHwAddress))
 		}
+		p.ARP = NewARPInfo(arp)
 	}
 
 	switch tl := pkt.TransportLayer().(type) {

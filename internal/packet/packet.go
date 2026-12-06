@@ -16,6 +16,8 @@ type Packet struct {
 	Length     int // length on the wire
 	Src        string
 	Dst        string
+	SrcMAC     string        // Ethernet source address, e.g. "02:00:00:00:00:01"; "" without Ethernet
+	DstMAC     string        // Ethernet destination address; "" without Ethernet
 	Proto      string        // most specific protocol name, e.g. "DNS" or "SSH"
 	Transport  string        // "TCP", "UDP", or "" for neither
 	SrcPort    uint16        // TCP/UDP source port; 0 for other packets
@@ -31,6 +33,7 @@ type Packet struct {
 	Problem    string        // TCP problem found, e.g. "Retransmission" (see analyze.TCPTracker); "" if none
 	RTT        time.Duration // TCP: time since the data this packet acknowledges was seen; 0 if none
 	DNS        *DNSInfo      // DNS: what it asks and answers; nil for other packets
+	ARP        *ARPInfo      // ARP: who asks for or tells which address; nil for other packets
 	Class      Class         // what kind of traffic this is, for colouring
 	Info       string
 	Data       []byte // captured bytes (may be shorter than Length)

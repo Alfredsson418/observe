@@ -12,26 +12,28 @@ import (
 	"github.com/google/gopacket/pcap"
 )
 
-// Filters are BPF with three extra primitives that BPF can't express because
+// Filters are BPF with four extra primitives that BPF can't express because
 // packets don't carry them: "process NAME" (packets whose local process
 // name contains NAME, any case; NAME may be several words or "quoted"),
-// "pid N", and "problem" (packets with a TCP problem) or "problem WORDS"
-// (whose problem contains WORDS, any case, e.g. "problem retrans"). A
+// "pid N", "problem" (packets with a TCP problem) or "problem WORDS"
+// (whose problem contains WORDS, any case, e.g. "problem retrans"), and
+// "protocol NAME" (packets whose Proto column is NAME, any case, e.g.
+// "protocol dns"; BPF's own "proto" is left alone). A
 // filter without them is handed to libpcap whole, exactly as
 // typed. A filter with them is split at and/or/not and parentheses; each
 // remaining piece must then be a complete BPF expression on its own
 // ("port 80 or port 443", not "port 80 or 443").
 
 // usesExtras matches filters that need the expression parser.
-var usesExtras = regexp.MustCompile(`(?i)(^|[\s(!])(process|pid|problem)(\s|\)|$)`)
+var usesExtras = regexp.MustCompile(`(?i)(^|[\s(!])(process|pid|problem|protocol)(\s|\)|$)`)
 
 // expr is one node of a parsed filter.
 type expr struct {
-	op   string  // "or", "and", "not", "bpf", "process", "pid" or "problem"
+	op   string  // "or", "and", "not", "bpf", "process", "pid", "problem" or "protocol"
 	kids []*expr // operands of or, and, not
 	text string  // the BPF text of a "bpf" leaf
 	bpf  *pcap.BPF
-	name string // lowercased, for "process" and "problem" ("" for any problem)
+	name string // lowercased, for "process", "problem" ("" for any problem) and "protocol"
 	pid  int
 }
 
@@ -181,7 +183,7 @@ func (p *parser) not() (*expr, error) {
 }
 
 // primitive parses the words up to the next operator or parenthesis: a
-// process, pid or problem term, or a piece of BPF. It returns the leaf, or an error
+// process, pid, problem or protocol term, or a piece of BPF. It returns the leaf, or an error
 // if there are no words or they don't make a valid term.
 func (p *parser) primitive() (*expr, error) {
 	var words []string
@@ -210,6 +212,12 @@ func (p *parser) primitive() (*expr, error) {
 		return &expr{op: "pid", pid: pid}, nil
 	case "problem":
 		return &expr{op: "problem", name: strings.ToLower(strings.Join(words[1:], " "))}, nil
+	case "protocol":
+		name := strings.Trim(strings.TrimSpace(strings.Join(words[1:], " ")), `"`)
+		if name == "" {
+			return nil, fmt.Errorf(`"protocol" needs a name from the Proto column, e.g. protocol dns`)
+		}
+		return &expr{op: "protocol", name: strings.ToLower(name)}, nil
 	}
 	return bpfLeaf(strings.Join(words, " "), p.link)
 }
@@ -229,6 +237,8 @@ func (e *expr) match(p packet.Packet) bool {
 		return p.PID == e.pid
 	case "problem":
 		return p.Problem != "" && strings.Contains(strings.ToLower(p.Problem), e.name)
+	case "protocol":
+		return strings.EqualFold(p.Proto, e.name)
 	}
 	if len(p.Data) == 0 {
 		return false // gopacket's matcher would index an empty slice
@@ -251,9 +261,9 @@ func (e *expr) needsProcesses() bool {
 }
 
 // userspace reports whether e has a term only observe can check (process,
-// pid or problem), so libpcap can't run it whole.
+// pid, problem or protocol), so libpcap can't run it whole.
 func (e *expr) userspace() bool {
-	if e.op == "process" || e.op == "pid" || e.op == "problem" {
+	if e.op == "process" || e.op == "pid" || e.op == "problem" || e.op == "protocol" {
 		return true
 	}
 	for _, k := range e.kids {
@@ -267,7 +277,7 @@ func (e *expr) userspace() bool {
 // kernel returns BPF that lets through at least every packet e passes, for
 // the kernel to drop the rest early, or "" if every packet must be checked
 // by match. Parts of an "and" that are plain BPF qualify; anything that
-// depends on a process or a TCP problem doesn't.
+// depends on a process, a TCP problem or a protocol name doesn't.
 func (e *expr) kernel() string {
 	if !e.userspace() {
 		return e.bpfText()
@@ -284,7 +294,7 @@ func (e *expr) kernel() string {
 	return strings.Join(parts, " and ")
 }
 
-// bpfText returns e, which must have no process, pid or problem terms, as
+// bpfText returns e, which must have no process, pid, problem or protocol terms, as
 // BPF.
 func (e *expr) bpfText() string {
 	switch e.op {

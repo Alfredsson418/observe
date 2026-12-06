@@ -76,7 +76,7 @@ func (m Model) compileFilter(text string) (*filter.Filter, error) {
 // the table from all held packets; nothing is discarded. When following, the
 // cursor goes to the newest shown packet. Otherwise it stays on the packet
 // it was on if that is still shown, or else moves to the next shown packet
-// after it (or the last one). The Processes, Conversations and DNS tabs
+// after it (or the last one). The tabs other than Packets
 // then count only packets that pass f (see retally). It returns nothing.
 func (m *Model) applyFilter(f *filter.Filter) {
 	prev, hadSelection := m.selected()
