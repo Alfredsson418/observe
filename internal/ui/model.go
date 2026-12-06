@@ -8,11 +8,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/charmbracelet/bubbles/table"
 	"github.com/charmbracelet/bubbles/textinput"
 	"github.com/charmbracelet/bubbles/viewport"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/mattn/go-runewidth"
 
 	"github.com/Alfredsson418/observe/internal/capture"
 )
@@ -62,19 +62,19 @@ type Model struct {
 	in  <-chan capture.Packet
 
 	packets []capture.Packet
-	rows    []table.Row      // one per packet, in the same order
+	rows    []row            // one per packet, in the same order
 	pending []capture.Packet // held back while paused
 	start   time.Time
 
 	// The display filter hides rows without discarding packets. shown holds
 	// the indexes into packets that pass it, and shownRows their rows, which
-	// is what the table displays. The table cursor indexes shownRows.
+	// is what the list displays. The list cursor indexes shownRows.
 	filter    *capture.DisplayFilter
 	filterErr string // why the expression being typed doesn't compile
 	shown     []int
-	shownRows []table.Row
+	shownRows []row
 
-	table  table.Model
+	list   packetList
 	detail viewport.Model
 
 	showDetail  bool
@@ -130,12 +130,11 @@ func New(src *capture.Source, in <-chan capture.Packet) Model {
 		input:  ti,
 		src:    src,
 		in:     in,
-		table:  table.New(table.WithColumns(columns(100)), table.WithFocused(true)),
+		list:   packetList{cols: columns(100), focused: true},
 		detail: viewport.New(0, 0),
 		follow: true,
 		counts: map[string]int{},
 	}
-	m.table.SetStyles(m.tableStyles())
 	return m
 }
 
@@ -148,11 +147,11 @@ func tick() tea.Cmd {
 // the regular polling for new packets.
 func (m Model) Init() tea.Cmd { return tick() }
 
-// columns returns the packet table's columns sized for a terminal that is
+// columns returns the packet list's columns sized for a terminal that is
 // width cells wide. No., Time, Proto and Len have fixed widths; Source and
 // Destination share a quarter each of what's left, between 12 and 40; Info
 // takes the rest, but never less than 10.
-func columns(width int) []table.Column {
+func columns(width int) []column {
 	const (
 		no, ts, proto, length = 7, 11, 10, 6
 		ncols                 = 7
@@ -161,14 +160,14 @@ func columns(width int) []table.Column {
 	rest := width - (no + ts + proto + length) - 2*ncols
 	addr := clamp(rest/4, 12, 40)
 	info := max(rest-2*addr, 10)
-	return []table.Column{
-		{Title: "No.", Width: no},
-		{Title: "Time", Width: ts},
-		{Title: "Source", Width: addr},
-		{Title: "Destination", Width: addr},
-		{Title: "Proto", Width: proto},
-		{Title: "Len", Width: length},
-		{Title: "Info", Width: info},
+	return []column{
+		{"No.", no},
+		{"Time", ts},
+		{"Source", addr},
+		{"Destination", addr},
+		{"Proto", proto},
+		{"Len", length},
+		{"Info", info},
 	}
 }
 
@@ -180,7 +179,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
-		m.table.SetColumns(columns(m.width))
+		m.list.SetColumns(columns(m.width))
 		m.layout()
 		return m, nil
 
@@ -251,8 +250,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "enter":
 		m.showDetail = !m.showDetail
 		if !m.showDetail {
-			m.focusDetail = false
-			m.table.SetStyles(m.tableStyles())
+			m.focusDetail, m.list.focused = false, true
 		}
 		m.layout()
 		m.refreshDetail(true)
@@ -260,7 +258,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "tab":
 		if m.showDetail {
 			m.focusDetail = !m.focusDetail
-			m.table.SetStyles(m.tableStyles())
+			m.list.focused = !m.focusDetail
 		}
 		return m, nil
 	case "x":
@@ -270,7 +268,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "f":
 		m.follow = !m.follow
 		if m.follow {
-			m.table.GotoBottom()
+			m.list.GotoBottom()
 			m.refreshDetail(false)
 		}
 		return m, nil
@@ -280,15 +278,22 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.total, m.bytes = 0, 0
 		m.savedReceived = m.received // nothing left unsaved
 		m.counts = map[string]int{}
-		m.table.SetRows(nil)
+		m.list.SetRows(nil)
 		m.detail.SetContent("")
 		m.detailFor = 0
 		return m, nil
 	case "esc":
 		if m.showDetail {
 			m.showDetail, m.focusDetail = false, false
-			m.table.SetStyles(m.tableStyles())
+			m.list.focused = true
 			m.layout()
+			return m, nil
+		}
+		// Nothing to close: people press esc when looking for a way out, so
+		// say what the ways out are.
+		m.notice, m.noticeErr = "nothing to close · q quit", false
+		if m.back != nil {
+			m.notice = "nothing to close · b back to setup · q quit"
 		}
 		return m, nil
 	}
@@ -302,15 +307,15 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "G", "end":
 		m.follow = true
-	case "up", "k", "pgup", "ctrl+u", "ctrl+b", "g", "home":
+	case "up", "k", "pgup", "ctrl+b", "u", "ctrl+u", "g", "home":
 		m.follow = false
 	}
-	m.table, cmd = m.table.Update(msg)
-	if m.table.Cursor() >= len(m.shownRows)-1 && len(m.shownRows) > 0 {
+	m.list.Update(msg)
+	if m.list.Cursor() >= len(m.shownRows)-1 && len(m.shownRows) > 0 {
 		m.follow = true
 	}
 	m.refreshDetail(false)
-	return m, cmd
+	return m, nil
 }
 
 // stopCapture ends the capture but keeps the packets on screen. Packets
@@ -328,8 +333,10 @@ func (m *Model) stopCapture() {
 		m.appendPackets(m.pending)
 		m.pending = nil
 	}
-	m.notice = "capture stopped · w to save, b for setup, q to quit"
-	m.noticeErr = false
+	m.notice, m.noticeErr = "capture stopped · w save · q quit", false
+	if m.back != nil {
+		m.notice = "capture stopped · w save · b setup · q quit"
+	}
 }
 
 // unsaved returns how many packets have arrived since the last save or
@@ -452,20 +459,6 @@ func (m Model) saved(msg savedMsg) (tea.Model, tea.Cmd) {
 	return m.finish(action)
 }
 
-// tableStyles returns the packet table's styles. The selected row is bright
-// when the table has focus and greyed out while the detail pane has it.
-func (m *Model) tableStyles() table.Styles {
-	s := table.DefaultStyles()
-	s.Header = s.Header.BorderStyle(lipgloss.NormalBorder()).BorderBottom(true).
-		BorderForeground(lipgloss.Color("240")).Bold(true)
-	if m.focusDetail {
-		s.Selected = s.Selected.Foreground(lipgloss.Color("230")).Background(lipgloss.Color("238")).Bold(false)
-	} else {
-		s.Selected = s.Selected.Foreground(lipgloss.Color("230")).Background(lipgloss.Color("62")).Bold(false)
-	}
-	return s
-}
-
 // drain takes up to maxPerTick packets from the capture channel without
 // blocking. They go to the list, or to the pending buffer while paused (which
 // keeps only the newest maxPackets). If the channel has closed, it marks the
@@ -511,29 +504,29 @@ func (m *Model) appendPackets(batch []capture.Packet) {
 	if m.start.IsZero() {
 		m.start = batch[0].Time
 	}
-	cursor := m.table.Cursor()
+	cursor := m.list.Cursor()
 	for _, p := range batch {
 		m.total++
 		m.bytes += p.Length
 		m.counts[category(p)]++
-		row := table.Row{
+		r := row{class: p.Class, cells: []string{
 			fmt.Sprint(p.No),
 			fmt.Sprintf("%.6f", p.Time.Sub(m.start).Seconds()),
 			p.Src, p.Dst, p.Proto,
 			fmt.Sprint(p.Length),
 			p.Info,
-		}
+		}}
 		m.packets = append(m.packets, p)
-		m.rows = append(m.rows, row)
+		m.rows = append(m.rows, r)
 		if m.filter.Match(p) {
 			m.shown = append(m.shown, len(m.packets)-1)
-			m.shownRows = append(m.shownRows, row)
+			m.shownRows = append(m.shownRows, r)
 		}
 	}
 	if over := len(m.packets) - maxPackets; over > 0 {
 		// Copy so the dropped prefix can be garbage collected.
 		m.packets = append([]capture.Packet(nil), m.packets[over:]...)
-		m.rows = append([]table.Row(nil), m.rows[over:]...)
+		m.rows = append([]row(nil), m.rows[over:]...)
 		// Forget shown entries for dropped packets and shift the rest down.
 		gone, _ := slices.BinarySearch(m.shown, over)
 		shown := make([]int, 0, len(m.shown)-gone)
@@ -541,14 +534,14 @@ func (m *Model) appendPackets(batch []capture.Packet) {
 			shown = append(shown, i-over)
 		}
 		m.shown = shown
-		m.shownRows = append([]table.Row(nil), m.shownRows[gone:]...)
+		m.shownRows = append([]row(nil), m.shownRows[gone:]...)
 		cursor = max(cursor-gone, 0)
 	}
-	m.table.SetRows(m.shownRows)
+	m.list.SetRows(m.shownRows)
 	if m.follow {
-		m.table.GotoBottom()
+		m.list.GotoBottom()
 	} else {
-		m.table.SetCursor(cursor)
+		m.list.SetCursor(cursor)
 	}
 	m.refreshDetail(false)
 }
@@ -568,10 +561,10 @@ func category(p capture.Packet) string {
 	return "Other"
 }
 
-// selected returns the packet under the table cursor and true, or a zero
+// selected returns the packet under the list cursor and true, or a zero
 // Packet and false if no packet is shown.
 func (m *Model) selected() (capture.Packet, bool) {
-	i := m.table.Cursor()
+	i := m.list.Cursor()
 	if i < 0 || i >= len(m.shown) {
 		return capture.Packet{}, false
 	}
@@ -640,10 +633,10 @@ func (m *Model) applyFilter(f *capture.DisplayFilter) {
 			m.shownRows = append(m.shownRows, m.rows[i])
 		}
 	}
-	m.table.SetRows(m.shownRows)
+	m.list.SetRows(m.shownRows)
 	switch {
 	case m.follow:
-		m.table.GotoBottom()
+		m.list.GotoBottom()
 	case hadSelection:
 		at := len(m.shown) - 1
 		for j, i := range m.shown {
@@ -652,9 +645,9 @@ func (m *Model) applyFilter(f *capture.DisplayFilter) {
 				break
 			}
 		}
-		m.table.SetCursor(max(at, 0))
+		m.list.SetCursor(max(at, 0))
 	default:
-		m.table.SetCursor(0)
+		m.list.SetCursor(0)
 	}
 	m.refreshDetail(false)
 }
@@ -698,7 +691,7 @@ func (m *Model) layout() {
 		m.detail.Height = max(dh-2, 1) // minus border
 		avail -= dh
 	}
-	m.table.SetHeight(max(avail, 3))
+	m.list.SetHeight(max(avail, 3))
 }
 
 var (
@@ -738,7 +731,7 @@ func (m Model) View() string {
 	title += dim.Render(fmt.Sprintf("%s · capture filter %s", source, filter))
 	b.WriteString(lipgloss.NewStyle().MaxWidth(m.width).Render(title) + "\n")
 
-	b.WriteString(m.table.View() + "\n")
+	b.WriteString(m.list.View() + "\n")
 
 	if m.showDetail {
 		style := boxStyle
@@ -828,17 +821,72 @@ func (m Model) statusLine() string {
 	return lipgloss.NewStyle().MaxWidth(m.width).Render(state + "  " + shown + stats)
 }
 
+// helpItem is one hint on the help line, such as "q quit". Lower priority
+// numbers are more important: they are the last to be dropped when the line
+// doesn't fit.
+type helpItem struct {
+	text     string
+	priority int
+}
+
 // helpLine returns the key help for whichever part of the screen has focus,
-// unstyled. b is only listed when there is a screen to go back to.
+// unstyled, fitted to the terminal width by fitHelp. The ways out (q, and b
+// when there is a screen to go back to) come first and are never dropped.
+// Hints that don't apply, like s and space once the capture has stopped,
+// are left out.
 func (m Model) helpLine() string {
 	if m.focusDetail {
-		return "↑/↓ scroll · tab back to list · x hex/layers · esc close · q quit"
+		return fitHelp([]helpItem{
+			{"q quit", 0}, {"esc close", 0}, {"tab back to list", 1},
+			{"↑/↓ scroll", 2}, {"x hex/layers", 3},
+		}, m.width)
 	}
-	help := "↑/↓ select · enter details · / filter · space pause · s stop · w save · f follow · c clear · x hex · tab focus details"
+	items := []helpItem{{"q quit", 0}}
 	if m.back != nil {
-		help += " · b setup"
+		items = append(items, helpItem{"b setup", 0})
 	}
-	return help + " · q quit"
+	running := !m.stopped && !m.userStopped
+	if running {
+		items = append(items, helpItem{"s stop", 1})
+	}
+	items = append(items, helpItem{"w save", 1}, helpItem{"/ filter", 2},
+		helpItem{"enter details", 2}, helpItem{"↑/↓ select", 3})
+	if running {
+		items = append(items, helpItem{"space pause", 3})
+	}
+	items = append(items, helpItem{"f follow", 4}, helpItem{"c clear", 4},
+		helpItem{"x hex", 5}, helpItem{"tab focus details", 5})
+	return fitHelp(items, m.width)
+}
+
+// fitHelp joins the texts of items with " · ", in order, dropping the least
+// important items (highest priority number, latest first among equals) until
+// the line is at most width cells wide. Priority-0 items are never dropped,
+// so the line can still be wider than width if they alone don't fit; the
+// caller cuts it. A width of 0 or less means no limit.
+func fitHelp(items []helpItem, width int) string {
+	const sep = " · "
+	items = slices.Clone(items) // slices.Delete below must not touch the caller's slice
+	join := func() string {
+		texts := make([]string, len(items))
+		for i, it := range items {
+			texts[i] = it.text
+		}
+		return strings.Join(texts, sep)
+	}
+	for width > 0 && runewidth.StringWidth(join()) > width {
+		drop := -1
+		for i, it := range items {
+			if it.priority > 0 && (drop < 0 || it.priority >= items[drop].priority) {
+				drop = i
+			}
+		}
+		if drop < 0 {
+			break
+		}
+		items = slices.Delete(items, drop, drop+1)
+	}
+	return join()
 }
 
 // humanBytes formats a count of n bytes in binary units, such as "512 B" or

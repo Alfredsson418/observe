@@ -74,6 +74,7 @@ Packet view:
 | `f` | toggle following the newest packet |
 | `c` | clear the list |
 | `b` | stop and go back to the setup screen |
+| `esc` | close the detail pane; with nothing open, shows how to leave |
 | `q` | quit |
 | `ctrl+c` | quit at once, without asking about unsaved packets |
 
@@ -85,6 +86,29 @@ open. It never overwrites an existing file. Only the packets observe still holds
 are saved, which is at most the newest 20,000. When observe runs with `sudo`,
 the saved file is owned by root.
 
+
+<h2>Colours</h2>
+
+Rows in the packet list are coloured by the kind of traffic. Problems take
+priority over the protocol, so a reset on port 443 is red, not lilac.
+
+| Colour | Traffic |
+| --- | --- |
+| pale blue | TCP |
+| lilac | TLS / HTTPS |
+| green | HTTP |
+| grey | TCP connection setup or teardown (SYN, FIN) |
+| red | TCP reset (RST) |
+| aqua | UDP |
+| gold | DNS, mDNS |
+| pink | ICMP, e.g. ping |
+| orange | ICMP errors, e.g. destination unreachable |
+| beige | ARP |
+| white on red | malformed packets |
+| normal text | anything else |
+
+Light terminal themes get darker shades of the same colours. Set `NO_COLOR=1`
+to turn colours off.
 
 <h2>Filters</h2>
 

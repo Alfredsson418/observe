@@ -28,7 +28,8 @@ internal/capture/
   save.go                   WritePcap: save packets to a new pcap file (never overwrites)
   filter.go                 DisplayFilter: BPF matched against held packets (nil matches all)
 internal/ui/
-  model.go                  packet view: table, detail viewport, status bar, keys, stop/save/back; Start()
+  model.go                  packet view: list, detail viewport, status bar, keys, stop/save/back; Start()
+  packetlist.go             the scrolling packet list, with rows coloured by capture.Class
   setup.go                  setup screen: pick interface + filter, then hands over to the packet view
 ```
 
@@ -82,8 +83,22 @@ start a capture through `ui.Start`, and both choose the default interface with
   Don't add hard-coded port tables anywhere else.
 - **New protocols:** add a case to `summarize` (list columns) and to
   `layerFields` (detail pane) in `decode.go`, plus a test in `decode_test.go`.
+- **Colours:** `capture.Class` says what kind of traffic a packet is
+  (`classify` in `decode.go`); `classStyles` in `packetlist.go` picks the
+  colour. Keep colours out of the capture package. A new `Class` needs a
+  style, a `lipgloss.AdaptiveColor` with light and dark shades
+  (`TestEveryClassHasAStyle` fails otherwise), and a line in the README colour
+  table. Don't put ANSI codes in cell text: `packetList` cuts cells to width
+  before colouring, and escape codes would break the cutting.
 - **New keys:** handle them in that screen's `handleKey`, add them to its
   `helpLine()`, the README key table, and `model_test.go` or `setup_test.go`.
+- **The way out must always be visible.** The packet view's help line is
+  fitted to the screen width by `fitHelp`, which drops low-priority hints. Give
+  the ways out (`q`, `b`) priority 0 so they are never dropped, and give a new
+  key a priority that reflects how much users need it. Notices that replace
+  the help line must also be short and name the way out with the same words
+  (`q quit`, `b setup`). `TestWayOutAlwaysShown` checks this at several
+  widths; add the new state to it if you add a mode.
 - **Errors for users:** say what failed and how to fix it, like the permission
   hint in `capture.Open`. Put the reason before long values such as paths:
   one-line notices are cut off at the screen edge.

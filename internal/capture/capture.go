@@ -25,6 +25,7 @@ type Packet struct {
 	Dst       string
 	Proto     string // most specific protocol name, e.g. "DNS" or "SSH"
 	Transport string // "TCP", "UDP", or "" for neither
+	Class     Class  // what kind of traffic this is, for colouring
 	Info      string
 	Data      []byte // captured bytes (may be shorter than Length)
 	LinkType  layers.LinkType

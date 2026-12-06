@@ -94,6 +94,54 @@ func TestSummarizeARP(t *testing.T) {
 	}
 }
 
+// TestClassify checks that packets get the right Class, and that problems
+// (resets, handshakes, ICMP errors) win over the port-based protocol.
+func TestClassify(t *testing.T) {
+	useServices(t, "http 80/tcp\n")
+	eth := func() *layers.Ethernet {
+		return &layers.Ethernet{SrcMAC: macA, DstMAC: macB, EthernetType: layers.EthernetTypeIPv4}
+	}
+	tcpTo := func(port layers.TCPPort, set func(*layers.TCP)) []byte {
+		ip := &layers.IPv4{Version: 4, TTL: 64, Protocol: layers.IPProtocolTCP, SrcIP: ipA, DstIP: ipB}
+		seg := &layers.TCP{SrcPort: 51000, DstPort: port, ACK: true}
+		set(seg)
+		_ = seg.SetNetworkLayerForChecksum(ip)
+		return build(t, eth(), ip, seg)
+	}
+	icmp := func(typ uint8) []byte {
+		return build(t, eth(),
+			&layers.IPv4{Version: 4, TTL: 64, Protocol: layers.IPProtocolICMPv4, SrcIP: ipA, DstIP: ipB},
+			&layers.ICMPv4{TypeCode: layers.CreateICMPv4TypeCode(typ, 0)})
+	}
+	none := func(*layers.TCP) {}
+
+	tests := []struct {
+		name string
+		data []byte
+		want Class
+	}{
+		{"plain tcp", tcpTo(9999, none), ClassTCP},
+		{"tls", tcpTo(443, none), ClassTLS},
+		{"http", tcpTo(80, none), ClassHTTP},
+		{"syn on tls port", tcpTo(443, func(s *layers.TCP) { s.SYN = true }), ClassTCPControl},
+		{"fin", tcpTo(9999, func(s *layers.TCP) { s.FIN = true }), ClassTCPControl},
+		{"reset", tcpTo(80, func(s *layers.TCP) { s.RST = true }), ClassTCPReset},
+		{"ping", icmp(layers.ICMPv4TypeEchoRequest), ClassICMP},
+		{"unreachable", icmp(layers.ICMPv4TypeDestinationUnreachable), ClassICMPError},
+		{"truncated", tcpTo(9999, none)[:20], ClassMalformed},
+	}
+	for _, tt := range tests {
+		if got := decode(tt.data).Class; got != tt.want {
+			t.Errorf("%s: class %d, want %d", tt.name, got, tt.want)
+		}
+	}
+
+	_, dns := samplePackets(t)
+	if dns.Class != ClassDNS {
+		t.Errorf("dns: class %d, want %d", dns.Class, ClassDNS)
+	}
+}
+
 // TestDefaultIndex checks that DefaultIndex prefers a routable IPv4 address,
 // then a routable IPv6 one, then the first device, and handles no devices.
 func TestDefaultIndex(t *testing.T) {

@@ -57,6 +57,82 @@ func saveAs(t *testing.T, m tea.Model, path string) (tea.Model, tea.Cmd) {
 	return m.Update(cmd())
 }
 
+// lastLine returns the bottom line of m's screen with colour codes removed.
+func lastLine(m Model) string {
+	lines := strings.Split(m.View(), "\n")
+	return stripANSI(lines[len(lines)-1])
+}
+
+// stripANSI removes terminal colour codes from s.
+func stripANSI(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\x1b' {
+			for i < len(s) && s[i] != 'm' {
+				i++
+			}
+			continue
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
+}
+
+// TestWayOutAlwaysShown is the regression test for getting stuck after
+// pressing s then esc: at any common width, the help line must still show
+// q (and b when there is a setup screen), and esc with nothing to close must
+// say how to leave.
+func TestWayOutAlwaysShown(t *testing.T) {
+	back := func() tea.Model { return NewSetup(testDevices, nil) }
+	for _, width := range []int{50, 80, 100, 120, 200} {
+		for _, keys := range [][]string{nil, {"s"}, {"s", "esc"}, {"enter"}, {"enter", "tab"}} {
+			m, _ := stoppable(t, 3, back)
+			m = send(m, tea.WindowSizeMsg{Width: width, Height: 24})
+			for _, k := range keys {
+				if k == "esc" {
+					m = send(m, tea.KeyMsg{Type: tea.KeyEsc})
+				} else {
+					m = send(m, key(k))
+				}
+			}
+			line := lastLine(m)
+			if !strings.Contains(line, "q quit") {
+				t.Errorf("width %d after %v: no way to quit shown: %q", width, keys, line)
+			}
+			if !m.focusDetail && !strings.Contains(line, "b ") {
+				t.Errorf("width %d after %v: no way back shown: %q", width, keys, line)
+			}
+			if w := len([]rune(line)); w > width {
+				t.Errorf("width %d after %v: line is %d wide: %q", width, keys, w, line)
+			}
+		}
+	}
+
+	m, _ := stoppable(t, 3, back)
+	m = send(m, key("s"), tea.KeyMsg{Type: tea.KeyEsc})
+	if line := lastLine(m); !strings.Contains(line, "nothing to close · b back to setup · q quit") {
+		t.Errorf("esc with nothing open should explain the way out: %q", line)
+	}
+	if strings.Contains(lastLine(send(m, key("down"))), "s stop") {
+		t.Error("help should not offer s stop once stopped")
+	}
+}
+
+// TestFitHelp checks that fitHelp drops the least important hints first,
+// keeps the order of the rest, and never drops priority-0 hints.
+func TestFitHelp(t *testing.T) {
+	items := []helpItem{{"q quit", 0}, {"aaa", 2}, {"bbb", 1}, {"ccc", 2}}
+	if got := fitHelp(items, 0); got != "q quit · aaa · bbb · ccc" {
+		t.Errorf("no limit: %q", got)
+	}
+	if got := fitHelp(items, 18); got != "q quit · aaa · bbb" {
+		t.Errorf("width 18: %q", got)
+	}
+	if got := fitHelp(items, 3); got != "q quit" {
+		t.Errorf("width 3: %q", got)
+	}
+}
+
 // TestStopKeepsPackets checks that s stops the capture, keeps the list, and
 // still shows packets that were already queued.
 func TestStopKeepsPackets(t *testing.T) {
@@ -240,16 +316,16 @@ func TestModelFlow(t *testing.T) {
 
 	feed(ch, 1, 10)
 	m = send(m, tickMsg{})
-	if m.total != 10 || m.table.Cursor() != 9 {
-		t.Fatalf("total=%d cursor=%d, want 10 / 9 (following)", m.total, m.table.Cursor())
+	if m.total != 10 || m.list.Cursor() != 9 {
+		t.Fatalf("total=%d cursor=%d, want 10 / 9 (following)", m.total, m.list.Cursor())
 	}
 
 	// Moving up stops following; new packets must not move the cursor.
 	m = send(m, key("up"))
 	feed(ch, 11, 5)
 	m = send(m, tickMsg{})
-	if m.follow || m.table.Cursor() != 8 {
-		t.Fatalf("follow=%v cursor=%d, want false / 8", m.follow, m.table.Cursor())
+	if m.follow || m.list.Cursor() != 8 {
+		t.Fatalf("follow=%v cursor=%d, want false / 8", m.follow, m.list.Cursor())
 	}
 
 	// Detail pane shows the selected packet.

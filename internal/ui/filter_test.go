@@ -185,7 +185,7 @@ func TestDisplayFilterSurvivesTrim(t *testing.T) {
 		t.Fatalf("shown=%d rows=%d, want %d", len(m.shown), len(m.shownRows), udp)
 	}
 	for j, i := range m.shown {
-		if m.packets[i].Transport != "UDP" || m.shownRows[j][0] != m.rows[i][0] {
+		if m.packets[i].Transport != "UDP" || m.shownRows[j].cells[0] != m.rows[i].cells[0] {
 			t.Fatalf("shown[%d]=%d points at the wrong packet", j, i)
 		}
 	}

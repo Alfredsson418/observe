@@ -10,8 +10,74 @@ import (
 	"github.com/google/gopacket/layers"
 )
 
+// Class groups packets by what kind of traffic they are, so the UI can
+// colour them. It describes the traffic, not a colour; the UI decides those.
+type Class int
+
+const (
+	ClassOther      Class = iota // anything not listed below
+	ClassTCP                     // plain TCP data and ACKs
+	ClassTCPControl              // connection setup or teardown (SYN or FIN)
+	ClassTCPReset                // connection reset (RST)
+	ClassTLS                     // TCP on a TLS port, e.g. HTTPS
+	ClassHTTP                    // TCP on an HTTP port
+	ClassUDP                     // UDP other than DNS
+	ClassDNS                     // DNS and mDNS
+	ClassICMP                    // ICMP and ICMPv6 informational, e.g. ping
+	ClassICMPError               // ICMP errors, e.g. destination unreachable
+	ClassARP                     // ARP requests and replies
+	ClassMalformed               // packets gopacket could not fully decode
+)
+
+// classify returns the Class of packet p, whose list columns summarize has
+// already filled in from pkt. Problems win over protocol: a malformed packet
+// is ClassMalformed, and a TCP reset or SYN/FIN is a reset or control packet
+// whatever port it uses.
+func classify(p *Packet, pkt gopacket.Packet) Class {
+	if pkt.ErrorLayer() != nil {
+		return ClassMalformed
+	}
+	if tcp, ok := pkt.TransportLayer().(*layers.TCP); ok {
+		switch {
+		case tcp.RST:
+			return ClassTCPReset
+		case tcp.SYN || tcp.FIN:
+			return ClassTCPControl
+		}
+	}
+	if icmp, ok := pkt.Layer(layers.LayerTypeICMPv4).(*layers.ICMPv4); ok {
+		switch icmp.TypeCode.Type() {
+		case layers.ICMPv4TypeDestinationUnreachable, layers.ICMPv4TypeSourceQuench,
+			layers.ICMPv4TypeRedirect, layers.ICMPv4TypeTimeExceeded, layers.ICMPv4TypeParameterProblem:
+			return ClassICMPError
+		}
+		return ClassICMP
+	}
+	if icmp, ok := pkt.Layer(layers.LayerTypeICMPv6).(*layers.ICMPv6); ok {
+		if icmp.TypeCode.Type() < 128 { // types 0-127 are errors (RFC 4443)
+			return ClassICMPError
+		}
+		return ClassICMP
+	}
+	switch {
+	case p.Proto == "ARP":
+		return ClassARP
+	case p.Proto == "DNS" || p.Proto == "mDNS":
+		return ClassDNS
+	case p.Proto == "TLS" || p.Proto == "HTTPS":
+		return ClassTLS
+	case strings.HasPrefix(p.Proto, "HTTP") && p.Transport == "TCP": // HTTP, HTTP-ALT
+		return ClassHTTP
+	case p.Transport == "TCP":
+		return ClassTCP
+	case p.Transport == "UDP":
+		return ClassUDP
+	}
+	return ClassOther
+}
+
 // summarize fills in p's list columns (Src, Dst, Proto, Transport and Info)
-// from pkt, the decoded form of p.Data. Each layer it recognizes overrides
+// and its Class from pkt, the decoded form of p.Data. Each layer it recognizes overrides
 // the less specific one before it, so a DNS packet ends up as "DNS" rather
 // than "UDP" or "IPv4". It changes p in place and returns nothing.
 func summarize(p *Packet, pkt gopacket.Packet) {
@@ -89,6 +155,7 @@ func summarize(p *Packet, pkt gopacket.Packet) {
 	if err := pkt.ErrorLayer(); err != nil && p.Info == "" {
 		p.Info = "malformed: " + err.Error().Error()
 	}
+	p.Class = classify(p, pkt)
 }
 
 // tcpFlags returns the flags set on segment t as a comma-separated list such
