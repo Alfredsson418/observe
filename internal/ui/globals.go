@@ -113,3 +113,23 @@ var maxPacketSteps = []int{1000, 5000, 10000, 20000, 50000, 100000, 200000, 5000
 // hosts (the port scan popup, finding quiet hosts): scanning hosts or
 // networks without permission may be illegal.
 const scanWarning = "Scanning without permission may be illegal. You do it at your own risk."
+
+// When the Alerts tab raises an alert, and how often the tab bar's count
+// of them is brought up to date.
+const (
+	// alertTCPTrouble is how many TCP problems and resets a host's
+	// connections need for an alert.
+	alertTCPTrouble = 10
+	// alertARPAsks is how many unanswered ARP requests for an address
+	// make an alert.
+	alertARPAsks = 3
+	// alertNewDevice is how long after the capture's first packet a
+	// local device must first show up to count as new.
+	alertNewDevice = time.Minute
+	// alertDNSWait is how long a DNS query may go unanswered before it
+	// counts as getting no answer.
+	alertDNSWait = 3 * time.Second
+	// alertCountInterval is how often the tab bar's count of alerts is
+	// brought up to date.
+	alertCountInterval = time.Second
+)

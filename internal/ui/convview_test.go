@@ -129,7 +129,7 @@ func TestConversationViewWayOut(t *testing.T) {
 		m = send(m, key("right"))
 		seen = append(seen, m.mode)
 	}
-	if want := []mode{modeProcesses, modeConversations, modeNames, modeTraffic, modeMap, modeNormal, modeProcesses, modeConversations}; !slices.Equal(seen, want) {
+	if want := []mode{modeProcesses, modeConversations, modeNames, modeTraffic, modeMap, modeAlerts, modeNormal, modeProcesses}; !slices.Equal(seen, want) {
 		t.Fatalf("→ went through %v, want %v (wrapping around)", seen, want)
 	}
 	if m = send(m, key("left"), key("left"), key("left")); m.mode != modeMap {

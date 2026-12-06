@@ -40,7 +40,7 @@ discards, `esc` cancels.
 | Key | Action |
 | --- | --- |
 | `↑`/`↓` and the list keys above | select a row |
-| `enter` | filter the packet list to the row and go to it |
+| `enter` | filter the packet list to the row and go to it (Alerts: a DNS alert opens its name in the DNS tab) |
 | `←`/`→` | switch tabs |
 | `esc` | back to Packets |
 | `/`, `o`, `s`, `b`, `q` | as in Packets |

@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 	"github.com/mattn/go-runewidth"
 
 	"github.com/Alfredsson418/observe/internal/packet"
@@ -23,13 +24,14 @@ type Column struct {
 
 // Row is one line of the packet list: the text of each column, and the
 // packet's class, TCP/UDP ports (0 if none), Proto name and process, which
-// pick its colour.
+// pick its colour, or a colour of its own (the Alerts tab's).
 type Row struct {
 	Cells   []string
 	Class   packet.Class
 	Ports   [2]uint16
 	Proto   string
 	Process string
+	Style   *lipgloss.Style // a colour of the row's own, over rules and class; nil for none
 }
 
 // List is a scrolling, keyboard-driven list of rows, each coloured by

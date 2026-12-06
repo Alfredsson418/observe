@@ -30,7 +30,16 @@ type hostStat struct {
 	self       bool            // this machine: a process of ours sent or received its traffic
 	sent, recv int             // bytes
 	packets    int
+	first      time.Time // when it was first seen
 	last       time.Time
+
+	// For the Alerts tab: TCP problems and resets in its connections, and
+	// passwords sent to it in clear text, by protocol, with when the
+	// latest of each was.
+	trouble     int
+	troubleLast time.Time
+	cleartext   map[string]int
+	clearLast   time.Time
 }
 
 // arpAsk is what the capture saw of ARP requests for one address: who
@@ -69,9 +78,10 @@ func machineIP(addr string) (string, bool) {
 	return ip.String(), true
 }
 
-// host returns the stats of IP address ip, starting them (and forgetting
-// the least recently seen host beyond maxMapHosts) when needed.
-func (t *totals) host(ip string) *hostStat {
+// host returns the stats of IP address ip, starting them, first seen at
+// time at (and forgetting the least recently seen host beyond
+// maxMapHosts), when needed.
+func (t *totals) host(ip string, at time.Time) *hostStat {
 	h := t.hosts[ip]
 	if h == nil {
 		if len(t.hosts) >= maxMapHosts {
@@ -83,15 +93,17 @@ func (t *totals) host(ip string) *hostStat {
 			}
 			delete(t.hosts, oldest)
 		}
-		h = &hostStat{ip: ip, otherMACs: map[string]bool{}}
+		h = &hostStat{ip: ip, otherMACs: map[string]bool{}, cleartext: map[string]int{}, first: at}
 		t.hosts[ip] = h
 	}
 	return h
 }
 
 // countHosts adds packet p to the hosts it was between: their bytes,
-// names, MAC addresses and whether they are this machine; for ARP, the
-// address claimed and the question asked or answered. It returns nothing.
+// names, MAC addresses, whether they are this machine, TCP problems and
+// resets, and a password sent in clear text (counted for the receiver);
+// for ARP, the address claimed and the question asked or answered. It
+// returns nothing.
 func (t *totals) countHosts(p packet.Packet) {
 	if a := p.ARP; a != nil {
 		t.countARP(p, a)
@@ -100,7 +112,7 @@ func (t *totals) countHosts(p packet.Packet) {
 	src, okSrc := machineIP(p.Src)
 	dst, okDst := machineIP(p.Dst)
 	if okSrc {
-		h := t.host(src)
+		h := t.host(src, p.Time)
 		h.sent += p.Length
 		h.packets++
 		h.last = p.Time
@@ -112,7 +124,7 @@ func (t *totals) countHosts(p packet.Packet) {
 		}
 	}
 	if okDst {
-		h := t.host(dst)
+		h := t.host(dst, p.Time)
 		h.recv += p.Length
 		h.packets++
 		h.last = p.Time
@@ -120,6 +132,18 @@ func (t *totals) countHosts(p packet.Packet) {
 		h.self = h.self || (p.Process != "" && !p.Sent)
 		if p.DstMAC != "" && !isMulticastMAC(p.DstMAC) {
 			t.sawMAC(p.DstMAC, dst)
+		}
+		if kind, ok := cleartextKind(p); ok {
+			h.cleartext[kind]++
+			h.clearLast = p.Time
+		}
+	}
+	if p.Class == packet.ClassTCPProblem || p.Class == packet.ClassTCPReset {
+		for _, ip := range []string{src, dst} {
+			if h := t.hosts[ip]; h != nil {
+				h.trouble++
+				h.troubleLast = p.Time
+			}
 		}
 	}
 }
@@ -143,7 +167,7 @@ func (t *totals) sawMAC(mac, ip string) {
 // question about its target, and a reply answers it. It returns nothing.
 func (t *totals) countARP(p packet.Packet, a *packet.ARPInfo) {
 	if ip, ok := machineIP(a.SenderIP); ok && a.SenderMAC != "" {
-		h := t.host(ip)
+		h := t.host(ip, p.Time)
 		h.last = p.Time
 		if h.arpMAC != "" && h.arpMAC != a.SenderMAC {
 			h.otherMACs[h.arpMAC] = true

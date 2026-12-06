@@ -173,12 +173,16 @@ func (cs *Colours) ClassStyle(class packet.Class) (lipgloss.Style, bool) {
 }
 
 // RowStyle returns the style for row r, and false when it should use the
-// terminal's normal colour. With colours on, the first colour rule matching
-// r (by either of its ports, or its Proto name) wins; otherwise r is coloured by its class, as
-// ClassStyle decides.
+// terminal's normal colour. With colours on, r's own Style wins if it has
+// one; then the first colour rule matching r (by either of its ports, or
+// its Proto name); otherwise r is coloured by its class, as ClassStyle
+// decides.
 func (cs *Colours) RowStyle(r Row) (lipgloss.Style, bool) {
 	if cs.Plain {
 		return lipgloss.Style{}, false
+	}
+	if r.Style != nil {
+		return *r.Style, true
 	}
 	for _, rule := range cs.Rules {
 		if rule.Matches(r) && rule.Colour < len(cs.Palette) {

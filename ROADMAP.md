@@ -61,33 +61,7 @@ Traffic chart.
 - Packets are held in time order, so jumping is a binary search over
   `shown`.
 
-## 4. Alerts tab
-
-**What for:** one list of everything that looks wrong, so problems don't
-have to be found tab by tab.
-
-**Shows:** one row per alert, newest first, with when, which host, what, and
-how many times. Alerts are:
-- a host with many retransmissions or resets
-- DNS lookups that fail, or get no answer
-- a duplicate IP address (from `analyze.ARPTable`)
-- a new device on the local network (after the first minute of a capture)
-- a password sent in clear text: FTP `USER`/`PASS`, Telnet, HTTP Basic
-  authentication, POP3/IMAP login. Show that it happened, never the
-  password.
-- ARP requests nobody answers
-
-`enter` filters the packet list to the packets behind the alert.
-
-**How:**
-- Find alerts in `totals` (so they follow the display filter) or in
-  `analyze`, where they can mark packets the way TCP problems do. Prefer
-  `analyze` for per-packet findings such as clear-text passwords, and
-  `totals` for counts over time. Thresholds go in `globals.go`, or in the
-  settings file if users will want to tune them.
-- Rows coloured by how serious the alert is.
-
-## 5. Hop count
+## 4. Hop count
 
 **What for:** to see how far away a remote host is without sending anything.
 
@@ -103,7 +77,7 @@ and in its host popup.
   sends say nothing, so skip them.
 - Passive, so it works in files too.
 
-## 6. Trace route
+## 5. Trace route
 
 **What for:** to see the routers between the gateway and a remote host,
 and where on that path delay starts or packets stop.

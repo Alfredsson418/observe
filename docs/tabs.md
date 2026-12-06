@@ -125,3 +125,22 @@ without permission may be illegal; you do it at your own risk), and a
 second `f` starts it; `f` again stops it. It needs a live
 capture on an Ethernet or Wi-Fi interface, and networks of at most 4096
 addresses. `sweep_delay_ms` in the settings file sets the pace.
+
+## Alerts
+
+Everything that looks wrong, newest first, coloured by how serious it is
+(`high` red, `warn` yellow). The tab's name says how many there are.
+
+| Level | Alert |
+| --- | --- |
+| high | an IP address claimed by more than one MAC address |
+| high | a password sent to a host in clear text |
+| warn | a host with 10 or more TCP problems and resets |
+| warn | a DNS lookup that fails or gets no answer within 3 seconds |
+| info | a DNS lookup answered NXDOMAIN (search domains and blockers cause many) |
+| info | an address asked for 3 or more times in ARP, never answered |
+| info | a device on the local network first seen a minute or more into the capture |
+
+`enter` shows the packets behind the alert; for a DNS lookup it shows the
+name in the DNS tab. Alerts come from the same totals as the other tabs, so
+they follow the display filter.

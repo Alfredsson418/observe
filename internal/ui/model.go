@@ -35,6 +35,7 @@ const (
 	modeTraffic                   // the Traffic tab replaces the list
 	modeNames                     // the DNS tab replaces the list
 	modeMap                       // the Map tab replaces the list
+	modeAlerts                    // the Alerts tab replaces the list
 	modeScan                      // the scan popup is open over the Map tab
 	modeHost                      // the host popup is open over the Map tab
 )
@@ -120,6 +121,14 @@ type Model struct {
 	graphOn   bool
 	graph     convGraph
 	graphPlot widget.Graph
+
+	// The Alerts tab: its list, the alert on each of its rows, how many
+	// alerts there are (for the tab bar, counted every alertCountInterval)
+	// and when they were last counted.
+	alertList    widget.List
+	alertRows    []alert
+	alertCount   int
+	alertCounted time.Time
 
 	// The Traffic tab's table: its list, and the protocol on each of its
 	// rows ("" for the All row).
@@ -252,6 +261,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.advanceClock() {
 			m.refreshTables()
 		}
+		if time.Since(m.alertCounted) >= alertCountInterval {
+			m.alertCount, m.alertCounted = len(m.alerts()), time.Now()
+		}
 		return m, tick()
 
 	case savedMsg:
@@ -323,6 +335,8 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.handleNamesKey(msg)
 	case modeMap:
 		return m.handleMapKey(msg)
+	case modeAlerts:
+		return m.handleAlertsKey(msg)
 	case modeScan:
 		return m.handleScanKey(msg)
 	case modeHost:

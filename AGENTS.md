@@ -49,6 +49,7 @@ internal/analyze/           follows the traffic in order; each tracker is owned 
   tcp.go                    TCPTracker: TCP problems into Packet.Problem, ACK round trips into Packet.RTT
   dns.go                    DNSTracker: times DNS answers against their queries
   arp.go                    ARPTable: an IP address claimed by a second MAC address (Duplicate IP address)
+  cleartext.go              CleartextTracker: passwords sent in clear text (packet.ProblemCleartext); never shows them
   globals.go                how much the trackers remember; outOfOrderTime
 internal/pcapfile/
   save.go                   Save: packets to a new file (never overwrites); .pcap/.cap classic, else pcapng
@@ -90,6 +91,7 @@ internal/ui/
   traffic.go                the Traffic tab: timeline (per-second rings: all and per protocol), the chart of the picked row, zoom and scroll
   netmap.go                 what the Map tab knows: hosts, MACs and ARP in totals, gatewayMAC, roles, services
   mapview.go                the Map tab: refreshMap (nodes, links, steady layout), the drawing and panel, keys
+  alertview.go              the Alerts tab: alerts (from totals: hosts, ARP, DNS names), levels and colours; enter shows them
   scanview.go               the scan popup (p on the Map tab), running a scan (drainScan, stopScan), its panel lines
   hostview.go               the host popup (enter on the Map tab): open ports and actions; showFilter
   sweep.go                  finding quiet hosts (f on the Map tab): sweepPlan, sweepKey, stopSweep
@@ -169,8 +171,9 @@ no screen goes in `ui/widget`.
 5. `Run` also tags each packet with its process (live: `ProcessFinder`; file:
    the pcapng comments `pcapfile.ReadProcesses` found, by packet index in
    the file), its host names (`analyze.HostTable.Observe`), its TCP problem
-   and round trip (`TCPTracker.Check`) and its DNS answer time
-   (`DNSTracker.Check`). They
+   and round trip (`TCPTracker.Check`), its DNS answer time
+   (`DNSTracker.Check`), a duplicate IP address (`ARPTable.Check`) and a
+   clear-text password (`CleartextTracker.Check`). They
    run before the userspace filter, so packets it
    drops still teach names and keep connections whole. File processes are
    matched by index, so when a file has them the whole filter runs in

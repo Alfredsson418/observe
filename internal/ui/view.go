@@ -99,6 +99,8 @@ func (m Model) View() string {
 		b.WriteString(m.trafficView() + "\n")
 	case modeMap:
 		b.WriteString(m.mapView() + "\n")
+	case modeAlerts:
+		b.WriteString(m.alertList.View() + "\n")
 	default:
 		b.WriteString(m.list.View() + "\n")
 	}
@@ -169,6 +171,8 @@ func (m Model) bottomLine() string {
 		line = style.Dim.Render(m.namesHelp())
 	case m.mode == modeTraffic:
 		line = style.Dim.Render(m.trafficHelp())
+	case m.mode == modeAlerts:
+		line = style.Dim.Render(m.alertsHelp())
 	case m.mode == modeMap:
 		line = style.Dim.Render(m.mapHelp())
 	case m.mode == modeScan:

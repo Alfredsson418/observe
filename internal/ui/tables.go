@@ -6,7 +6,9 @@ package ui
 
 import (
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Alfredsson418/observe/internal/filter"
 	"github.com/Alfredsson418/observe/internal/packet"
@@ -17,21 +19,25 @@ import (
 )
 
 // totals are what the tabs other than Packets count: per program, per
-// connection (by convKey), per protocol name, per DNS name and type, and
-// per second.
+// connection (by convKey), per protocol name, per DNS name and type, per
+// second, and per host.
 type totals struct {
 	procs    map[string]*procStat
 	convs    map[string]*convStat
 	protos   map[string]*protoStat
 	names    map[string]*nameStat
-	timeline *timeline // per second, for the Traffic tab
+	timeline *timeline            // per second, for the Traffic tab
+	hosts    map[string]*hostStat // by IP address, for the Map and Alerts tabs
+	macs     macIPs
+	arp      map[string]*arpAsk // ARP requests by the address asked for
+
 	// allActivity is all traffic's last minute, for the Traffic tab's All
 	// row; protoTimelines counts the protocols given a timeline.
 	allActivity    activity
 	protoTimelines int
-	hosts          map[string]*hostStat // by IP address, for the Map tab
-	macs           macIPs
-	arp            map[string]*arpAsk // ARP requests by the address asked for
+	// start is the time of the earliest packet counted, so the Alerts tab
+	// can tell a device that appeared later from one there all along.
+	start time.Time
 }
 
 // newTotals returns totals that have counted nothing.
@@ -49,6 +55,9 @@ func (t *totals) count(p packet.Packet) {
 	t.countName(p)
 	t.countTraffic(p)
 	t.countHosts(p)
+	if t.start.IsZero() || p.Time.Before(t.start) {
+		t.start = p.Time
+	}
 }
 
 // retally makes the tabs' totals follow the display filter, which has just
@@ -99,6 +108,8 @@ func (m *Model) refreshTables() {
 		m.refreshNames()
 	case modeMap:
 		m.refreshMap()
+	case modeAlerts:
+		m.refreshAlerts()
 	}
 }
 
@@ -127,13 +138,13 @@ func (m *Model) leaveOverlay() {
 
 // tabs returns the screen's tabs in order: the packet list, the process
 // view when the capture knows processes, then the conversations, DNS,
-// traffic and map views.
+// traffic, map and alerts views.
 func (m Model) tabs() []mode {
 	tabs := []mode{modeNormal}
 	if m.src.HasProcesses() {
 		tabs = append(tabs, modeProcesses)
 	}
-	return append(tabs, modeConversations, modeNames, modeTraffic, modeMap)
+	return append(tabs, modeConversations, modeNames, modeTraffic, modeMap, modeAlerts)
 }
 
 // tabNames are each tab's name on the tab bar, in full and short for
@@ -145,6 +156,7 @@ var tabNames = map[mode][2]string{
 	modeNames:         {"DNS", "DNS"},
 	modeTraffic:       {"Traffic", "Traffic"},
 	modeMap:           {"Map", "Map"},
+	modeAlerts:        {"Alerts", "Alerts"},
 }
 
 // switchTab moves delta tabs along (−1 left, 1 right), wrapping around at
@@ -164,6 +176,8 @@ func (m Model) switchTab(delta int) (tea.Model, tea.Cmd) {
 		return m.openNames()
 	case modeMap:
 		return m.openMap()
+	case modeAlerts:
+		return m.openAlerts()
 	}
 	m.mode = modeNormal
 	return m, nil
@@ -183,11 +197,15 @@ func (m Model) tabBar(short bool) string {
 }
 
 // tabLabel returns tab t's name as the tab bar draws it: short if short is
-// true, highlighted and in brackets when it is the tab on screen.
+// true, highlighted and in brackets when it is the tab on screen. The
+// Alerts tab's name says how many there are.
 func (m Model) tabLabel(t mode, short bool) string {
 	name := tabNames[t][0]
 	if short {
 		name = tabNames[t][1]
+	}
+	if t == modeAlerts && m.alertCount > 0 {
+		name += " " + strconv.Itoa(m.alertCount)
 	}
 	if t == m.tab() {
 		return style.TabActive.Render("[" + name + "]")

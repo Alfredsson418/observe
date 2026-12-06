@@ -30,3 +30,12 @@ const outOfOrderTime = 3 * time.Millisecond
 // maxARPEntries is how many IP addresses a capture remembers the MAC
 // address of from ARP; beyond it the oldest are forgotten.
 const maxARPEntries = 10000
+
+// maxTelnetSessions is how many Telnet connections a capture remembers
+// having reported a clear-text login on; beyond it the oldest are
+// forgotten.
+const maxTelnetSessions = 1000
+
+// maxCleartextScan is how many bytes at the start of a TCP payload are
+// searched for an HTTP Basic authorization header.
+const maxCleartextScan = 4096

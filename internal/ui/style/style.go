@@ -59,6 +59,12 @@ var (
 	PopupCursor = lipgloss.NewStyle().Foreground(accent).Bold(true)
 )
 
+// The Alerts tab's rows: serious alerts and warnings.
+var (
+	AlertHigh = lipgloss.NewStyle().Foreground(badColour)
+	AlertWarn = lipgloss.NewStyle().Foreground(warnColour)
+)
+
 // The network map: links that leave the local network, bright (the picked
 // host's) and dimmed, and the frames around its zones.
 var (

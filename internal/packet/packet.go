@@ -9,6 +9,10 @@ import (
 	"github.com/google/gopacket/layers"
 )
 
+// ProblemCleartext is the problem of a packet that carries a password in
+// clear text (see analyze.CleartextTracker).
+const ProblemCleartext = "Clear-text password"
+
 // Packet is one captured frame plus the summary fields shown in the list.
 type Packet struct {
 	No         int
@@ -30,7 +34,7 @@ type Packet struct {
 	ServerName string        // server name a TLS Client Hello asks for; "" otherwise
 	TTL        uint8         // IPv4 TTL or IPv6 hop limit; 0 if not IP
 	Flags      string        // TCP flags, e.g. "SYN,ACK"; "" if not TCP
-	Problem    string        // TCP problem found, e.g. "Retransmission" (see analyze.TCPTracker); "" if none
+	Problem    string        // problem found, e.g. "Retransmission" (see analyze.TCPTracker) or ProblemCleartext; "" if none
 	RTT        time.Duration // TCP: time since the data this packet acknowledges was seen; 0 if none
 	DNS        *DNSInfo      // DNS: what it asks and answers; nil for other packets
 	ARP        *ARPInfo      // ARP: who asks for or tells which address; nil for other packets

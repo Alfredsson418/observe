@@ -27,6 +27,14 @@ ARP packets get `Duplicate IP address` when a second MAC address claims a
 known IP address. Find them all with `problem`. A capture that starts
 mid-connection can make data look missing.
 
+## Clear-text passwords
+
+Packets that carry a password anyone on the path can read get the problem
+`Clear-text password`, with the protocol in Info: an FTP or POP3 `PASS`, an
+IMAP `LOGIN`, an HTTP Basic `Authorization` header, or a Telnet session
+(marked once, at the client's first data). observe never shows the password
+itself. Find them with `problem clear-text`.
+
 ## Host names
 
 Names come from the traffic, with no lookups of observe's own: DNS answers,

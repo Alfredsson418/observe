@@ -157,6 +157,8 @@ func (m *Model) tabList() *widget.List {
 		}
 	case modeTraffic:
 		return &m.protoList
+	case modeAlerts:
+		return &m.alertList
 	case modeNames:
 		return &m.nameList
 	}

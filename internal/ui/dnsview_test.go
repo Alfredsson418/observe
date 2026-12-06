@@ -104,10 +104,10 @@ func TestDNSViewWayOut(t *testing.T) {
 		}
 	}
 	m := send(dnsView(t, 120), key("left"))
-	if m.mode != modeMap {
-		t.Fatal("← from Packets should wrap around to Map, the last tab")
+	if m.mode != modeAlerts {
+		t.Fatal("← from Packets should wrap around to Alerts, the last tab")
 	}
 	if m = send(m, key("right")); m.mode != modeNormal {
-		t.Fatal("→ from Map should wrap around to Packets")
+		t.Fatal("→ from Alerts should wrap around to Packets")
 	}
 }

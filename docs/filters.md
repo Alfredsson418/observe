@@ -7,7 +7,7 @@ Both filters use [BPF syntax](https://biot.com/capstats/bpf.html):
 | --- | --- |
 | `process NAME` | packets of a program on this machine whose name contains NAME, any case (`process chrome`); several words or "quoted" |
 | `pid N` | packets of process id N |
-| `problem` | packets with a [TCP problem](analysis.md#tcp-problems) or a duplicate IP address in ARP |
+| `problem` | packets with a [TCP problem](analysis.md#tcp-problems), a duplicate IP address in ARP or a [clear-text password](analysis.md#clear-text-passwords) |
 | `problem WORDS` | problems containing the words: `problem dup ack` |
 | `protocol NAME` | packets whose Proto column is NAME, any case: `protocol dns` |
 
