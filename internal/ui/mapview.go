@@ -25,6 +25,10 @@ import (
 // host.
 const internetKey = "internet"
 
+// routeGapKey is the key of the map node that stands for the routers in
+// the middle of a long trace route.
+const routeGapKey = "route gap"
+
 // mapNode is one node of the network map: a host on the local link (key
 // is its IP address), the gateway when only its MAC address is known (key
 // "mac " and the address), or the internet.
@@ -33,8 +37,9 @@ type mapNode struct {
 	role   netRole
 	host   *hostStat // nil for the internet and a gateway known only by MAC
 	bytes  int
-	remote []*hostStat // for the internet: the remote hosts, busiest first
-	hop    int         // its hop on the last trace route; 0 if it isn't on it
+	remote []*hostStat // for the internet: the remote hosts, busiest first; for a route's gap: its routers
+	hop    int         // its hop on the last trace route (a gap's first); 0 if it isn't on it
+	hops   []int       // for a route's gap: the hop of each of its routers
 }
 
 // netMap is the network map as last built: its nodes (this machine, the
@@ -246,7 +251,9 @@ func (m *Model) refreshMap() {
 // order: the remote routers that answered (at most mapRouteHops, the
 // middle ones left out beyond it), then the target. Routers on the local
 // network (the gateway) are left out, since the chain starts there; roles
-// says which those are. A router not among the hosts counted (the display
+// says which those are. Beyond mapRouteHops routers, those in the middle
+// are folded into one node (routeGapKey), so a long route doesn't crowd
+// the map. A router not among the hosts counted (the display
 // filter hid it) gets stats of its own. It returns nil when there is no
 // trace or its target isn't counted.
 func (m Model) mapRoute(roles map[string]netRole) []mapNode {
@@ -268,7 +275,14 @@ func (m Model) mapRoute(roles map[string]netRole) []mapNode {
 		hops = append(hops, mapNode{key: h.Addr, role: roleRemote, host: host, bytes: host.sent + host.recv, hop: h.TTL})
 	}
 	if len(hops) > mapRouteHops {
-		hops = append(hops[:mapRouteHops/2], hops[len(hops)-mapRouteHops/2:]...)
+		keep := mapRouteHops / 2
+		middle := hops[keep : len(hops)-keep]
+		gap := mapNode{key: routeGapKey, role: roleRemote, hop: middle[0].hop}
+		for _, n := range middle {
+			gap.remote, gap.hops = append(gap.remote, n.host), append(gap.hops, n.hop)
+			gap.bytes += n.bytes
+		}
+		hops = slices.Concat(hops[:keep], []mapNode{gap}, hops[len(hops)-keep:])
 	}
 	target := m.hosts[r.host]
 	last := 0
@@ -361,6 +375,8 @@ func (m Model) mapLabel(n mapNode) string {
 	switch {
 	case n.key == internetKey:
 		return fmt.Sprintf("+%d more hosts", len(n.remote))
+	case n.key == routeGapKey:
+		return fmt.Sprintf("… %s", plural(len(n.remote), "hop"))
 	case n.host == nil:
 		return "gateway " + strings.TrimPrefix(n.key, "mac ")
 	case m.hostnames && n.host.name != "":
@@ -477,6 +493,9 @@ func (m Model) mapPanel(width, n int) []string {
 			}
 			add(plain, "  %s  %s", humanBytes(h.sent+h.recv), label)
 		}
+	case node.key == routeGapKey:
+		add(plain, " hops %d to %d on the route to %s", node.hops[0], node.hops[len(node.hops)-1], m.lastTrace)
+		add(dim, " enter lists them")
 	case node.host == nil:
 		add(plain, " MAC %s", m.netmap.gateway)
 		add(dim, " no address claimed in ARP yet")

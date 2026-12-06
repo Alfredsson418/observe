@@ -107,8 +107,9 @@ gateway and the host. It sends packets to them, so the first `enter` shows
 the same warning as the port scan and a second `enter` starts it. The
 popup lists each hop as it is found: its number, the router that answered
 and its round trip, or `*` when none did. The map draws the route as a
-chain from the gateway through the routers (at most 8; the middle ones are
-left out beyond that) to the host, until the next trace. `x` on the map
+chain from the gateway through the routers to the host, until the next
+trace. A long route shows its first two and last two routers, with the
+ones between folded into one "… N hops" node; `enter` on it lists them. `x` on the map
 stops it.
 
 It sends UDP probes with a rising TTL, one at a time and all from one port

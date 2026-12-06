@@ -118,6 +118,16 @@ func (m Model) hostRows() []hostRow {
 		return []hostRow{{do: hostClose, text: "Close"}}
 	}
 	var rows []hostRow
+	if node.key == routeGapKey {
+		for i, h := range node.remote {
+			label := h.ip
+			if h.name != "" {
+				label = h.name + " " + h.ip
+			}
+			rows = append(rows, hostRow{do: hostOpenHost, ip: h.ip, text: fmt.Sprintf("hop %-3d %s", node.hops[i], label)})
+		}
+		return append(rows, hostRow{do: hostClose, text: "Close"})
+	}
 	if node.host == nil {
 		for _, h := range node.remote[:min(len(node.remote), hostPopupRemote)] {
 			label := h.ip
@@ -292,6 +302,9 @@ func (m Model) hostView() (string, []int) {
 			want = "Open ports"
 		case hostOpenHost:
 			want = "Busiest remote hosts"
+			if ok && node.key == routeGapKey {
+				want = "Routers"
+			}
 		}
 		if want != heading {
 			if want == "Actions" && ok && node.host != nil {
@@ -348,9 +361,12 @@ func (m Model) hostView() (string, []int) {
 func (m Model) hostAbout(node mapNode) []string {
 	lines := []string{style.PopupTitle.Render(m.mapLabel(node))}
 	if node.host == nil {
-		if node.key == internetKey {
+		switch node.key {
+		case internetKey:
 			lines = append(lines, fmt.Sprintf("%s with %s", humanBytes(node.bytes), plural(len(node.remote), "remote host")))
-		} else {
+		case routeGapKey:
+			lines = append(lines, fmt.Sprintf("hops %d to %d on the route to %s", node.hops[0], node.hops[len(node.hops)-1], m.lastTrace))
+		default:
 			lines = append(lines, "MAC "+m.netmap.gateway, style.Dim.Render("no address claimed in ARP yet"))
 		}
 		return lines

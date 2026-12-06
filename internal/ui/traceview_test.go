@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -128,5 +129,38 @@ func TestTraceReply(t *testing.T) {
 	if r.From != "10.9.0.1" || r.Dst != "93.184.216.34" || r.SrcPort != 40000 || r.DstPort != 33434 ||
 		r.UDPLength != 48 || !r.Reached || !r.At.Equal(at) {
 		t.Errorf("reply %+v", r)
+	}
+}
+
+// TestLongRouteFolds checks a route with more routers than mapRouteHops
+// keeps those at each end and folds the middle into one node, whose popup
+// lists them by hop and opens each one's own popup.
+func TestLongRouteFolds(t *testing.T) {
+	m := mapModel(t, 140)
+	r := &traceRun{host: "93.184.216.34", ended: time.Now()}
+	for i := 1; i <= 9; i++ {
+		r.hops = append(r.hops, scan.Hop{TTL: i, Addr: fmt.Sprintf("10.9.0.%d", i), Answered: 1, Probes: 1})
+	}
+	r.hops = append(r.hops, scan.Hop{TTL: 10, Addr: "93.184.216.34", Answered: 1, Probes: 1, Reached: true})
+	m.traces[r.host], m.lastTrace = r, r.host
+	m.refreshMap()
+
+	var route []string
+	for _, n := range m.netmap.nodes {
+		if n.hop > 0 && n.key != r.host {
+			route = append(route, m.mapLabel(n))
+		}
+	}
+	if want := []string{"10.9.0.1", "10.9.0.2", "… 5 hops", "10.9.0.8", "10.9.0.9"}; !slices.Equal(route, want) {
+		t.Fatalf("route on the map %v, want %v", route, want)
+	}
+
+	m.mapPlot.Pick = routeGapKey
+	m = send(m, key("enter"))
+	if view := stripANSI(m.View()); !containsAll(view, "hops 3 to 7 on the route", "Routers", "hop 3", "10.9.0.3", "hop 7") {
+		t.Fatalf("the gap's popup should list its routers:\n%s", view)
+	}
+	if m = send(m, key("enter")); m.hostKey != "10.9.0.3" || m.hostBack != routeGapKey {
+		t.Errorf("enter on a router should open its popup, got %q", m.hostKey)
 	}
 }

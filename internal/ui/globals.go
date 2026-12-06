@@ -89,9 +89,10 @@ const (
 	// mapRemoteNodes is how many of the busiest remote hosts the map draws
 	// as their own nodes; the rest share the "internet" node.
 	mapRemoteNodes = 5
-	// mapRouteHops is the most routers of a trace route the map draws;
-	// beyond it the middle ones are left out.
-	mapRouteHops = 8
+	// mapRouteHops is the most routers of a trace route the map draws on
+	// their own: half from each end, with the ones between folded into
+	// one "… N hops" node.
+	mapRouteHops = 4
 	// The map splits into the local network (mapLocalShare percent of
 	// the width) and the internet on screens at least mapSplitMin wide.
 	mapLocalShare = 60
