@@ -1,0 +1,25 @@
+# Filters
+
+Both filters use [BPF syntax](https://biot.com/capstats/bpf.html):
+`udp port 53`, `host 10.0.0.1`, `tcp and not port 22`. observe adds:
+
+| Term | Matches |
+| --- | --- |
+| `process NAME` | packets of a program on this machine whose name contains NAME, any case (`process chrome`); several words or "quoted" |
+| `pid N` | packets of process id N |
+| `problem` | packets with a [TCP problem](analysis.md#tcp-problems) or a duplicate IP address in ARP |
+| `problem WORDS` | problems containing the words: `problem dup ack` |
+| `protocol NAME` | packets whose Proto column is NAME, any case: `protocol dns` |
+
+`process` and `pid` need a live capture, or a file observe saved with
+processes.
+
+Mix them with BPF using `and`, `or`, `not` and parentheses:
+`process chrome and tcp port 443`. Each BPF part must then be complete on its
+own: `port 80 or port 443`, not `port 80 or 443`.
+
+- **Capture filter** (`-f`, trailing arguments or the setup screen): packets
+  it rejects are never captured.
+- **Display filter** (`/`): only hides rows. Clearing it brings them back,
+  and it applies to new packets and to the other tabs. The status counters
+  and saving still cover every packet.

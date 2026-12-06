@@ -21,6 +21,8 @@ CI (`.github/workflows/ci.yml`) runs the same checks, the tests with
 push to main and every pull request.
 
 Planned work (new tabs, with how they fit the code) is in `ROADMAP.md`.
+User documentation: `README.md` is the short overview; the details are in
+`docs/` (keys, tabs, filters, settings, analysis). Keep both brief.
 
 ## Layout
 
@@ -71,7 +73,7 @@ internal/ui/
   filter.go                 the display filter typed with /
   procview.go               the Processes tab: traffic per program, enter filters to it
   convview.go               the Conversations tab: traffic per TCP/UDP connection, enter filters to it
-  convgraph.go              the Conversations tab as a graph of hosts (v): refreshGraph, graphView, picking a host
+  convgraph.go              the Conversations tab as a graph of hosts (v): refreshGraph, graphView, graphInfo
   dnsview.go                the DNS tab: names looked up, addresses, answer times; enter filters to them
   protoview.go              the Protocols tab: traffic per Proto name, share and rate; enter filters to it
   activity.go               activity: bytes per second over the last minute (rate, sparkline) for the tabs
@@ -94,6 +96,7 @@ internal/ui/
     overlay.go              Overlay (a popup over the screen), ScrollLines
     canvas.go               Canvas: braille-dot lines and text on a block of cells
     layout.go               Layout: force-directed node placement, steady from earlier positions
+    graph.go                Graph (steady places, the picked node, ↑/↓ picking), DrawGraph: both graphs use them
     globals.go              header lines, minFlexWidth, how Layout settles
 ```
 
@@ -173,8 +176,9 @@ no screen goes in `ui/widget`.
    `m.under` remembers it, `tab()` says which tab is on screen (draw and
    refresh by it, not by `m.mode`), and `leaveOverlay` goes back. A new tab
    needs a mode, an entry in `tabs` and `tabNames`, a case in `switchTab`,
-   `refreshTables`, `View` and `bottomLine`, and a test in its own
-   `_test.go`. In
+   `refreshTables`, `View` and `bottomLine`, a test in its own
+   `_test.go`, a row in the README's tab table and a section in
+   `docs/tabs.md`. In
    a live capture their clock (`procsNow`) runs on wall time between packets
    (`advanceClock`); files keep packet time.
 
@@ -213,7 +217,7 @@ no screen goes in `ui/widget`.
   `default.jsonc` are hex. A new setting needs a field in
   `config.Config`, its default and a comment in `default.jsonc`, a check in `Validate` if a
   user could get it wrong, a test in `config_test.go`, and a row in the
-  README settings table. Settings the options popup changes are copied back
+  settings table in `docs/settings.md`. Settings the options popup changes are copied back
   by `widget.Colours.ToConfig` and saved when the popup closes (`storeSettings`);
   keep `sameSettings` in step so unchanged settings aren't rewritten.
   `config` must not import `ui`, `capture` or `packet`; the UI passes `KnownIDs()`
@@ -223,7 +227,7 @@ no screen goes in `ui/widget`.
   `packet/decode_test.go`.
 - **New columns:** add an entry to `columnInfo` in `columns.go` (and bump
   `numColumns`) and a case in `cell`, a line for its id in the `columns`
-  comment in `default.jsonc`, the id in the README settings table, and a check
+  comment in `default.jsonc`, the id in the `docs/settings.md` settings table, and a check
   in `columns_test.go`. The list only ever shows `m.visible`; build rows with
   `makeRow` so cells and columns stay in step.
 - **Colours:** `packet.Class` says what kind of traffic a packet is
@@ -232,7 +236,7 @@ no screen goes in `ui/widget`.
   `Class` needs an entry in `widget.ClassInfo` (its settings id and its name in the
   options popup), an entry under `classes` in `default.jsonc` with light and
   dark hex shades and a line in the comment above it (`TestEveryClassHasAStyle` fails otherwise), the id in the
-  README settings table, and a line in the README colour table. Don't put ANSI codes in
+  `docs/settings.md` settings table, and a line in its colour table. Don't put ANSI codes in
   cell text: `widget.List` cuts cells to width before colouring, and escape
   codes would break the cutting. Go through `Colours.RowStyle` to colour a
   row: it applies, in order, the colours switch, the user's port rules (first
@@ -262,7 +266,7 @@ no screen goes in `ui/widget`.
   `tea.MouseMsg` to it. macOS Terminal never sends PgUp/PgDn/Home/End, so
   every action on those keys needs a letter key too.
 - **New keys:** handle them in that screen's `handleKey`, add them to its
-  `helpLine()`, the README key table, and `model_test.go` or `setup_test.go`.
+  `helpLine()`, `docs/keys.md`, and `model_test.go` or `setup_test.go`.
 - **The way out must always be visible.** The packet view's help line is
   fitted to the screen width by `widget.FitHelp`, which drops low-priority hints. Give
   the ways out (`q`, `b`) priority 0 so they are never dropped, and give a new

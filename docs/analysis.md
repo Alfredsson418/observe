@@ -1,0 +1,42 @@
+# Analysis
+
+## Processes
+
+In live captures each packet gets the program on this machine that sent or
+receives it. observe asks `lsof` about open sockets once a second and
+matches local ports, so:
+
+- only this machine's traffic has a process;
+- a connection shorter than a second may have none;
+- `lsof` must be installed (on Linux, `apt install lsof` or similar).
+
+## TCP problems
+
+observe follows TCP connections and marks packets that show trouble. Info
+starts with the problem, e.g. `[Retransmission] 51000 → 443 …`.
+
+| Problem | Meaning |
+| --- | --- |
+| Retransmission | data sent again |
+| Out of order | older data within 3 ms of newer data |
+| Previous segment not captured | a gap before this data |
+| Dup ACK #n | the receiver still waits for missing data |
+| Zero window | the receiver's buffer is full |
+
+ARP packets get `Duplicate IP address` when a second MAC address claims a
+known IP address. Find them all with `problem`. A capture that starts
+mid-connection can make data look missing.
+
+## Host names
+
+Names come from the traffic, with no lookups of observe's own: DNS answers,
+and the server name in TLS Client Hellos. They replace addresses in the list
+(`example.org:443`); turn this off with `hostnames`. DNS over HTTPS and QUIC
+hide them.
+
+## Saving
+
+`w` writes a pcapng file that Wireshark, tcpdump and `observe -r` open. Each
+packet's process is kept as a comment, so `observe -r` shows processes
+again. Name the file `.pcap` for classic pcap, without processes. Existing
+files are never overwritten.
