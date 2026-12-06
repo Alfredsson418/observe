@@ -58,7 +58,8 @@ Conversations graph (`v`), Map:
 | `x` | Map: stop the scan |
 | `f` | Map: find quiet hosts (press twice; again to stop) |
 
-Host popup: `↑`/`↓` pick a row, `enter` runs it, `esc` closes.
+Host popup: `↑`/`↓` pick a row, `enter` runs it, `esc` closes (or goes
+back to the "+N more hosts" list).
 
 Scan popup: `↑`/`↓` move, `space` toggles, `←`/`→` change a number,
 `enter` starts, `esc` closes.

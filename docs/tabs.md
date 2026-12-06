@@ -88,7 +88,8 @@ a row with `↑`/`↓` and run it with `enter`:
 - scan its ports, or stop the scan
 - show it in the conversations graph
 
-For the "+N more hosts" node it lists the busiest of them instead.
+For the "+N more hosts" node it lists the busiest of them instead; `enter`
+on one opens that host's own popup, and `esc` goes back to the list.
 `tab` on the map still picks one of the host's services, so `enter` filters
 to it directly.
 

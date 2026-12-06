@@ -92,7 +92,13 @@ func (m Model) openScan() (tea.Model, tea.Cmd) {
 		m.notice, m.noticeErr = "pick a host with an address to scan · esc packets", true
 		return m, nil
 	}
-	m.scanForm.host = m.netmap.nodes[i].host.ip
+	return m.openScanFor(m.netmap.nodes[i].host.ip)
+}
+
+// openScanFor opens the scan popup for the host at address ip, over the
+// map. It returns the updated model and no command.
+func (m Model) openScanFor(ip string) (tea.Model, tea.Cmd) {
+	m.scanForm.host = ip
 	m.scanForm.err = ""
 	m.scanForm.cursor = scanRowStart
 	m.under, m.mode = modeMap, modeScan

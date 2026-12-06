@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -66,14 +67,34 @@ func TestHostPopup(t *testing.T) {
 }
 
 // TestHostPopupInternet checks the internet's popup lists its busiest
-// hosts, and that one filters to it.
+// hosts, that one opens that host's own popup, that esc goes back to the
+// list, and that the host's actions work though it has no node of its own.
 func TestHostPopupInternet(t *testing.T) {
 	m := send(mapModelWith(t, 140, 6), key("G"), key("enter"))
 	if view := stripANSI(m.View()); !containsAll(view, "Busiest remote hosts", "203.0.113.", "through the gateway") {
 		t.Fatalf("internet popup missing parts:\n%s", view)
 	}
-	if m = send(m, key("enter")); m.mode != modeNormal || !strings.HasPrefix(m.filter.String(), "host ") {
-		t.Errorf("a remote host row should filter to it, got mode %v", m.mode)
+	m = send(m, key("j"))
+	ip := m.hostRows()[1].ip
+	if m = send(m, key("enter")); m.mode != modeHost || m.hostKey != ip || m.hostBack != internetKey {
+		t.Fatalf("a remote host row should open its popup, got mode %v key %q", m.mode, m.hostKey)
+	}
+	if view := stripANSI(m.View()); !containsAll(view, ip, "Scan its ports", "esc back") {
+		t.Fatalf("remote host popup missing parts:\n%s", view)
+	}
+	if m = send(m, tea.KeyMsg{Type: tea.KeyEsc}); m.mode != modeHost || m.hostKey != internetKey || m.hostCursor != 1 {
+		t.Fatalf("esc should go back to the list on the same row, got mode %v key %q row %d", m.mode, m.hostKey, m.hostCursor)
+	}
+	m = send(m, key("enter"))
+	at := func(do int) int { return slices.IndexFunc(m.hostRows(), func(r hostRow) bool { return r.do == do }) }
+	m.hostCursor = at(hostScan)
+	if m = send(m, key("enter")); m.mode != modeScan || m.scanForm.host != ip {
+		t.Fatalf("the scan row should scan %s, got mode %v host %q", ip, m.mode, m.scanForm.host)
+	}
+	m = send(m, tea.KeyMsg{Type: tea.KeyEsc}, key("G"), key("enter"), key("j"), key("enter"))
+	m.hostCursor = at(hostShowAll)
+	if m = send(m, key("enter")); m.mode != modeNormal || m.filter.String() != "host "+ip {
+		t.Errorf("the show row should filter to %s, got mode %v filter %q", ip, m.mode, m.filter.String())
 	}
 }
 

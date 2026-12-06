@@ -26,7 +26,7 @@ import (
 const (
 	hostShowAll  = iota // show the host's traffic
 	hostShowPort        // show the host's traffic on one port
-	hostShowHost        // show a remote host's traffic (on the internet node)
+	hostOpenHost        // open the popup of a remote host (on the internet node)
 	hostScan            // open the scan popup for the host
 	hostStopScan        // stop the running scan
 	hostInGraph         // show the host in the conversations graph
@@ -89,13 +89,22 @@ func (m Model) hostPorts(ip string) []openPort {
 }
 
 // hostPopupNode returns the map node the host popup is about, and false if
-// it is no longer on the map.
+// it is no longer on the map. A remote host folded into the internet node
+// has no node of its own, so it gets one made up for it.
 func (m Model) hostPopupNode() (mapNode, bool) {
-	i := slices.IndexFunc(m.netmap.nodes, func(n mapNode) bool { return n.key == m.hostKey })
-	if i < 0 {
-		return mapNode{}, false
+	for _, n := range m.netmap.nodes {
+		if n.key == m.hostKey {
+			return n, true
+		}
 	}
-	return m.netmap.nodes[i], true
+	for _, n := range m.netmap.nodes {
+		for _, h := range n.remote {
+			if h.ip == m.hostKey {
+				return mapNode{key: h.ip, role: roleRemote, host: h, bytes: h.sent + h.recv}, true
+			}
+		}
+	}
+	return mapNode{}, false
 }
 
 // hostRows returns the rows of the host popup that can be picked, in
@@ -113,7 +122,7 @@ func (m Model) hostRows() []hostRow {
 			if h.name != "" {
 				label = h.name + " " + h.ip
 			}
-			rows = append(rows, hostRow{do: hostShowHost, ip: h.ip,
+			rows = append(rows, hostRow{do: hostOpenHost, ip: h.ip,
 				text: fmt.Sprintf("%-9s %s", humanBytes(h.sent+h.recv), label)})
 		}
 		if m.netmap.gateway != "" {
@@ -149,19 +158,23 @@ func (m Model) openHost() (tea.Model, tea.Cmd) {
 	if i < 0 {
 		return m, nil
 	}
-	m.hostKey, m.hostCursor = m.netmap.nodes[i].key, 0
+	m.hostKey, m.hostCursor, m.hostBack = m.netmap.nodes[i].key, 0, ""
 	m.under, m.mode = modeMap, modeHost
 	return m, nil
 }
 
-// handleHostKey applies key press msg to the host popup: esc closes it,
-// ↑/↓ (k/j) and home/end (g/G) pick a row, and enter runs it. Keys every
+// handleHostKey applies key press msg to the host popup: esc closes it, or
+// goes back to the internet node's list it was opened from; ↑/↓ (k/j) and home/end (g/G) pick a row, and enter runs it. Keys every
 // screen has (q, ctrl+c) work as on the map. It returns the next model and
 // command.
 func (m Model) handleHostKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	n := len(m.hostRows())
 	switch msg.String() {
 	case "esc":
+		if m.hostBack != "" {
+			m.hostKey, m.hostCursor, m.hostBack = m.hostBack, m.hostBackCursor, ""
+			return m, nil
+		}
 		m.leaveOverlay()
 	case "up", "k":
 		m.hostCursor = max(m.hostCursor-1, 0)
@@ -186,6 +199,11 @@ func (m Model) runHostRow() (tea.Model, tea.Cmd) {
 	rows := m.hostRows()
 	row := rows[clamp(m.hostCursor, 0, len(rows)-1)]
 	node, ok := m.hostPopupNode()
+	if ok && row.do == hostOpenHost {
+		m.hostBack, m.hostBackCursor = m.hostKey, m.hostCursor
+		m.hostKey, m.hostCursor = row.ip, 0
+		return m, nil
+	}
 	m.leaveOverlay()
 	if !ok {
 		return m, nil
@@ -199,10 +217,8 @@ func (m Model) runHostRow() (tea.Model, tea.Cmd) {
 	case hostShowPort:
 		return m.showFilter(fmt.Sprintf("host %s and %s port %d", node.host.ip, strings.ToLower(row.transport), row.port),
 			fmt.Sprintf("%s %d/%s", m.mapLabel(node), row.port, strings.ToLower(row.transport)))
-	case hostShowHost:
-		return m.showFilter("host "+row.ip, row.ip)
 	case hostScan:
-		return m.openScan()
+		return m.openScanFor(node.host.ip)
 	case hostStopScan:
 		m.stopScan()
 		m.notice, m.noticeErr = "scan stopped · p scan again", false
@@ -252,7 +268,7 @@ func (m Model) hostView() (string, []int) {
 		switch r.do {
 		case hostShowPort:
 			want = "Open ports"
-		case hostShowHost:
+		case hostOpenHost:
 			want = "Busiest remote hosts"
 		}
 		if want != heading {
@@ -267,6 +283,9 @@ func (m Model) hostView() (string, []int) {
 		line(mark+r.text, i)
 	}
 	help := style.Dim.Render("enter run · ↑/↓ move · esc close")
+	if m.hostBack != "" {
+		help = style.Dim.Render("enter run · ↑/↓ move · esc back")
+	}
 	room := len(body)
 	if m.height > 0 {
 		room = max(m.height-2-2-len(head)-2, 3) // the box's border, then the help

@@ -140,10 +140,14 @@ type Model struct {
 	mapPlot    widget.Graph
 	mapService int
 
-	// The host popup: the map node it is about (by key), and its picked
-	// row.
-	hostKey    string
-	hostCursor int
+	// The host popup: the map node it is about (by key, or by address for
+	// a host folded into the internet node), and its picked row; and, when
+	// opened from the internet node's list, that node's key and row, to go
+	// back to with esc.
+	hostKey        string
+	hostCursor     int
+	hostBack       string
+	hostBackCursor int
 
 	// Port scans from the Map tab: the scan popup, the last scan of each
 	// host by address, and the one running (nil if none).
