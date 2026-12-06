@@ -94,6 +94,10 @@ type Scan struct {
 	Banners   bool   `json:"banners"`    // read what open TCP ports send first
 
 	SweepDelayMS int `json:"sweep_delay_ms"` // finding quiet hosts: the least time between two ARP requests
+
+	TraceMaxHops int `json:"trace_max_hops"` // trace route: the most hops tried
+	TraceWaitMS  int `json:"trace_wait_ms"`  // trace route: how long a probe waits for an answer
+	TraceProbes  int `json:"trace_probes"`   // trace route: probes per hop
 }
 
 // Config is the whole settings file.
@@ -247,12 +251,15 @@ const (
 )
 
 // The ranges a scan's settings must be in: probes at once (more could run
-// out of open files), and milliseconds a probe waits and between probes.
+// out of open files), milliseconds a probe waits and between probes, and a
+// trace route's hops and probes per hop.
 const (
 	MaxScanParallel = 1000
 	MinScanTimeout  = 50
 	MaxScanTimeout  = 60_000
 	MaxScanDelay    = 60_000
+	MaxTraceHops    = 64
+	MaxTraceProbes  = 5
 )
 
 // check returns what is wrong with scan settings s, or nil: a number out
@@ -267,6 +274,12 @@ func (s Scan) check(checkPorts func(string) error) error {
 		return fmt.Errorf("scan: delay_ms %d is out of range; use 0 to %d", s.DelayMS, MaxScanDelay)
 	case s.SweepDelayMS < 0 || s.SweepDelayMS > MaxScanDelay:
 		return fmt.Errorf("scan: sweep_delay_ms %d is out of range; use 0 to %d", s.SweepDelayMS, MaxScanDelay)
+	case s.TraceMaxHops < 1 || s.TraceMaxHops > MaxTraceHops:
+		return fmt.Errorf("scan: trace_max_hops %d is out of range; use 1 to %d", s.TraceMaxHops, MaxTraceHops)
+	case s.TraceWaitMS < MinScanTimeout || s.TraceWaitMS > MaxScanTimeout:
+		return fmt.Errorf("scan: trace_wait_ms %d is out of range; use %d to %d", s.TraceWaitMS, MinScanTimeout, MaxScanTimeout)
+	case s.TraceProbes < 1 || s.TraceProbes > MaxTraceProbes:
+		return fmt.Errorf("scan: trace_probes %d is out of range; use 1 to %d", s.TraceProbes, MaxTraceProbes)
 	}
 	if checkPorts != nil {
 		if err := checkPorts(s.Ports); err != nil {

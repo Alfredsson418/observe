@@ -169,6 +169,15 @@ type Model struct {
 	sweep      *scan.Sweep
 	sweepArmed bool
 
+	// Trace routes from the host popup: the last of each host by address,
+	// the one running (nil if none), the host traced last (whose route
+	// the map draws), and the host whose trace row was picked once, so
+	// picking it again starts one ("" if none).
+	traces     map[string]*traceRun
+	tracing    *traceRun
+	lastTrace  string
+	traceArmed string
+
 	// The DNS tab: its list, and the name (with its type) on each of the
 	// list's rows.
 	nameList widget.List
@@ -228,7 +237,7 @@ func New(src Source, in <-chan packet.Packet, prefs *Prefs) Model {
 	m.setColumns()
 	m.maxPackets = max(m.prefs.Config.MaxPackets, config.MinPackets)
 	m.diskCache = m.prefs.Config.DiskCache
-	m.scanForm, m.scans = newScanForm(m.prefs.Config.Scan), map[string]*scanRun{}
+	m.scanForm, m.scans, m.traces = newScanForm(m.prefs.Config.Scan), map[string]*scanRun{}, map[string]*traceRun{}
 	m.startCache()
 	return m
 }
@@ -258,6 +267,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tickMsg:
 		m.drain()
 		m.drainScan()
+		m.drainTrace()
 		if m.advanceClock() {
 			m.refreshTables()
 		}
@@ -314,6 +324,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.stopCache()
 		m.stopScan()
 		m.stopSweep()
+		m.stopTrace()
 		return m, tea.Quit
 	}
 	switch m.mode {
@@ -498,6 +509,7 @@ loop:
 		m.cacheAdded += len(batch)
 	}
 	for _, p := range batch { // counted even while paused
+		m.feedTrace(p)
 		m.procsNow = max(m.procsNow, p.Time.Unix())
 		if m.filter == nil {
 			m.totals.count(p)

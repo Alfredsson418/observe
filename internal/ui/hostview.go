@@ -24,13 +24,15 @@ import (
 
 // What a row of the host popup does when run.
 const (
-	hostShowAll  = iota // show the host's traffic
-	hostShowPort        // show the host's traffic on one port
-	hostOpenHost        // open the popup of a remote host (on the internet node)
-	hostScan            // open the scan popup for the host
-	hostStopScan        // stop the running scan
-	hostInGraph         // show the host in the conversations graph
-	hostClose           // close the popup
+	hostShowAll   = iota // show the host's traffic
+	hostShowPort         // show the host's traffic on one port
+	hostOpenHost         // open the popup of a remote host (on the internet node)
+	hostScan             // open the scan popup for the host
+	hostStopScan         // stop the running scan
+	hostInGraph          // show the host in the conversations graph
+	hostTrace            // trace the route to the host (picked twice: the first time warns)
+	hostStopTrace        // stop the running trace route
+	hostClose            // close the popup
 )
 
 // hostRow is a row of the host popup that can be picked: what it does, its
@@ -147,6 +149,15 @@ func (m Model) hostRows() []hostRow {
 	} else {
 		rows = append(rows, hostRow{do: hostScan, text: "Scan its ports…"})
 	}
+	switch {
+	case node.role == roleSelf: // nothing to trace
+	case m.tracing.running() && m.tracing.host == node.host.ip:
+		rows = append(rows, hostRow{do: hostStopTrace, text: "Stop the trace route"})
+	case m.traceArmed == node.host.ip:
+		rows = append(rows, hostRow{do: hostTrace, text: "Start the trace route (sends packets)"})
+	default:
+		rows = append(rows, hostRow{do: hostTrace, text: "Trace the route to it…"})
+	}
 	return append(rows, hostRow{do: hostInGraph, text: "Show it in the conversations graph"},
 		hostRow{do: hostClose, text: "Close"})
 }
@@ -158,7 +169,7 @@ func (m Model) openHost() (tea.Model, tea.Cmd) {
 	if i < 0 {
 		return m, nil
 	}
-	m.hostKey, m.hostCursor, m.hostBack = m.netmap.nodes[i].key, 0, ""
+	m.hostKey, m.hostCursor, m.hostBack, m.traceArmed = m.netmap.nodes[i].key, 0, "", ""
 	m.under, m.mode = modeMap, modeHost
 	return m, nil
 }
@@ -171,6 +182,7 @@ func (m Model) handleHostKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	n := len(m.hostRows())
 	switch msg.String() {
 	case "esc":
+		m.traceArmed = ""
 		if m.hostBack != "" {
 			m.hostKey, m.hostCursor, m.hostBack = m.hostBack, m.hostBackCursor, ""
 			return m, nil
@@ -199,9 +211,18 @@ func (m Model) runHostRow() (tea.Model, tea.Cmd) {
 	rows := m.hostRows()
 	row := rows[clamp(m.hostCursor, 0, len(rows)-1)]
 	node, ok := m.hostPopupNode()
-	if ok && row.do == hostOpenHost {
+	switch {
+	case ok && row.do == hostOpenHost:
 		m.hostBack, m.hostBackCursor = m.hostKey, m.hostCursor
 		m.hostKey, m.hostCursor = row.ip, 0
+		return m, nil
+	case ok && row.do == hostTrace && m.traceArmed != node.host.ip:
+		m.traceArmed = node.host.ip // say what it sends first; picked again, it starts
+		return m, nil
+	case ok && row.do == hostTrace:
+		return m.startTrace(node.host.ip), nil // the popup stays open and fills in
+	case ok && row.do == hostStopTrace:
+		m.stopTrace()
 		return m, nil
 	}
 	m.leaveOverlay()
@@ -246,8 +267,9 @@ func (m Model) showFilter(expr, what string) (tea.Model, tea.Cmd) {
 
 // hostView returns the host popup and, for each of its lines, the index
 // of the row (see hostRows) on it, or -1: the title, what the host is,
-// its open ports, its actions and the key help, scrolled to keep the
-// picked row in view when the screen is short.
+// its open ports, its last trace route, its actions, the warning before a
+// trace route starts and the key help, scrolled to keep the picked row in
+// view when the screen is short.
 func (m Model) hostView() (string, []int) {
 	node, ok := m.hostPopupNode()
 	rows := m.hostRows()
@@ -272,6 +294,16 @@ func (m Model) hostView() (string, []int) {
 			want = "Busiest remote hosts"
 		}
 		if want != heading {
+			if want == "Actions" && ok && node.host != nil {
+				if route := m.traceLines(node.host.ip); route != nil {
+					line("", -1)
+					line(style.PopupHeader.Render("Route"), -1)
+					line(style.Dim.Render(route[0]), -1)
+					for _, l := range route[1:] {
+						line("  "+l, -1)
+					}
+				}
+			}
 			line("", -1)
 			line(style.PopupHeader.Render(want), -1)
 			heading = want
@@ -282,17 +314,21 @@ func (m Model) hostView() (string, []int) {
 		}
 		line(mark+r.text, i)
 	}
-	help := style.Dim.Render("enter run · ↑/↓ move · esc close")
+	foot := []string{"", style.Dim.Render("enter run · ↑/↓ move · esc close")}
 	if m.hostBack != "" {
-		help = style.Dim.Render("enter run · ↑/↓ move · esc back")
+		foot[1] = style.Dim.Render("enter run · ↑/↓ move · esc back")
+	}
+	if ok && node.host != nil && m.traceArmed == node.host.ip {
+		foot = append([]string{"", style.Warn.Render(scanWarning),
+			style.Dim.Render("Sends UDP probes to it and the routers on the way: enter again to start.")}, foot...)
 	}
 	room := len(body)
 	if m.height > 0 {
-		room = max(m.height-2-2-len(head)-2, 3) // the box's border, then the help
+		room = max(m.height-2-2-len(head)-len(foot), 3) // the box's border, then the foot
 	}
 	start := widget.ScrollStart(len(body), cursorLine, room)
 	window := widget.ScrollLines(body, cursorLine, room)
-	lines := slices.Concat(head, window, []string{"", help})
+	lines := slices.Concat(head, window, foot)
 	rowAt := make([]int, len(lines))
 	for i := range rowAt {
 		rowAt[i] = -1

@@ -34,6 +34,7 @@ internal/packet/            what one packet is; imports nothing of ours (but pac
   packet.go                 Packet: the list columns, process, names, problem, raw bytes
   decode.go                 Class, classify; Summarize fills list columns; Details()/Hex() for the detail pane
   dns.go                    DNSInfo (Packet.DNS), NewDNSInfo; Millis
+  icmperror.go              ICMPError (Packet.ICMPErr): an ICMP error about a UDP packet, for trace route
   tls.go                    ServerName: the SNI in a TLS Client Hello
   localnames.go             LocalNames (mDNS, LLMNR, NetBIOS) and NewDHCPName: names devices announce
   arp.go                    ARPInfo (Packet.ARP), NewARPInfo
@@ -66,6 +67,7 @@ internal/procs/
 internal/scan/
   scan.go                   Start: probes a host's TCP/UDP ports in the background (Results, Stop, banners); ParsePorts
   sweep.go                  StartSweep: asks a list of addresses one by one (the ARP sweep); SweepTargets
+  trace.go                  StartTrace: UDP probes with a rising TTL, one at a time; Answer takes the ICMP errors
   globals.go                maxBanner
 internal/oui/
   oui.go                    Maker: a MAC address's maker from the embedded IEEE list (oui.txt.gz)
@@ -95,6 +97,7 @@ internal/ui/
   scanview.go               the scan popup (p on the Map tab), running a scan (drainScan, stopScan), its panel lines
   hostview.go               the host popup (enter on the Map tab): open ports and actions; showFilter
   sweep.go                  finding quiet hosts (f on the Map tab): sweepPlan, sweepKey, stopSweep
+  traceview.go              trace route from the host popup: startTrace, feedTrace (drain hands it ICMP errors), drainTrace, its lines
   tables.go                 the tabs (tabs, switchTab, tabBar) and what the views of totals share: totals, tableList, tableKey
   columns.go                the packet list's columns: columnInfo, the user's choice and order, widths, cells
   mouse.go                  scrollWheel (the wheel as arrow keys) and click: tabs, rows, graph hosts, the detail pane

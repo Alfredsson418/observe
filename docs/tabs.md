@@ -92,12 +92,31 @@ a row with `↑`/`↓` and run it with `enter`:
 - a port: show the host's traffic on that port
 - show its traffic
 - scan its ports, or stop the scan
+- trace the route to it, or stop the trace (see below)
 - show it in the conversations graph
 
 For the "+N more hosts" node it lists the busiest of them instead; `enter`
 on one opens that host's own popup, and `esc` goes back to the list.
 `tab` on the map still picks one of the host's services, so `enter` filters
 to it directly.
+
+### Trace route
+
+**Trace the route to it** in the host popup finds the routers between the
+gateway and the host. It sends packets to them, so the first `enter` shows
+the same warning as the port scan and a second `enter` starts it. The
+popup lists each hop as it is found: its number, the router that answered
+and its round trip, or `*` when none did. The map draws the route as a
+chain from the gateway through the routers (at most 8; the middle ones are
+left out beyond that) to the host, until the next trace. `x` on the map
+stops it.
+
+It sends UDP probes with a rising TTL, one at a time and all from one port
+to one port, so load balancers keep them on one path. The routers' answers
+(ICMP "time exceeded") are read from the capture, so it needs a live
+capture whose capture filter lets ICMP through. `trace_max_hops`,
+`trace_wait_ms` and `trace_probes` in the settings file set how far it
+goes, how long it waits and how many probes it sends per hop.
 
 ### Port scan
 

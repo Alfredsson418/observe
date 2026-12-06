@@ -73,6 +73,13 @@
   // network over ARP, one after another:
   //
   //   sweep_delay_ms  the least time between two requests, 0 to 60000
+  //
+  // A trace route (from a host's popup on the Map tab) sends UDP probes with
+  // a rising TTL, one at a time, to find the routers on the way:
+  //
+  //   trace_max_hops  the most hops tried, 1 to 64
+  //   trace_wait_ms   how long a probe waits for an answer, 50 to 60000
+  //   trace_probes    probes per hop, 1 to 5
   "scan": {
     "ports": "1-1024",
     "tcp": true,
@@ -82,7 +89,10 @@
     "timeout_ms": 1000,
     "delay_ms": 0,
     "banners": false,
-    "sweep_delay_ms": 10
+    "sweep_delay_ms": 10,
+    "trace_max_hops": 30,
+    "trace_wait_ms": 1000,
+    "trace_probes": 2
   },
 
   // Colour rows at all. The same as the "Colour rows" switch in the popup.

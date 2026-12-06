@@ -54,14 +54,14 @@ Live capture needs root, or Wireshark's ChmodBPF on macOS.
 | Conversations | traffic per TCP/UDP connection, or a graph of who talks to whom (`v`) |
 | DNS | names looked up, their answers and answer times |
 | Traffic | bytes or packets per second over time, with problem marks, over traffic per protocol |
-| Map | the local network and the internet around the gateway, each host's open ports, port scans and finding quiet hosts |
+| Map | the local network and the internet around the gateway, each host's open ports, port scans, trace routes and finding quiet hosts |
 | Alerts | everything that looks wrong: duplicate addresses, clear-text passwords, TCP trouble, failed DNS, new devices |
 
 `←`/`→` switch tabs and `esc` goes back to Packets. On every tab, `enter`
 filters the packet list to the selected row, and `/` and `o` set the display
 filter and options. See [docs/tabs.md](docs/tabs.md).
 
-The Map tab's port scans and host search send packets to other hosts.
+The Map tab's port scans, trace routes and host search send packets to other hosts.
 Scanning hosts or networks without permission may be illegal: only scan
 those you have permission to. You do so at your own risk.
 

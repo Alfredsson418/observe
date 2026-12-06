@@ -150,6 +150,9 @@ func TestLoadErrors(t *testing.T) {
 		{"negative delay", `{"scan": {"delay_ms": -5}}`, "scan: delay_ms -5 is out of range"},
 		{"bad scan ports", `{"scan": {"ports": "http"}}`, "scan: ports are numbers"},
 		{"negative sweep delay", `{"scan": {"sweep_delay_ms": -1}}`, "scan: sweep_delay_ms -1 is out of range"},
+		{"too many trace hops", `{"scan": {"trace_max_hops": 100}}`, "scan: trace_max_hops 100 is out of range"},
+		{"short trace wait", `{"scan": {"trace_wait_ms": 1}}`, "scan: trace_wait_ms 1 is out of range"},
+		{"no trace probes", `{"scan": {"trace_probes": 0}}`, "scan: trace_probes 0 is out of range"},
 	}
 	for _, tt := range tests {
 		path := writeFile(t, tt.body)

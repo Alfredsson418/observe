@@ -38,6 +38,7 @@ type Packet struct {
 	RTT        time.Duration // TCP: time since the data this packet acknowledges was seen; 0 if none
 	DNS        *DNSInfo      // DNS: what it asks and answers; nil for other packets
 	ARP        *ARPInfo      // ARP: who asks for or tells which address; nil for other packets
+	ICMPErr    *ICMPError    // an ICMP error about a UDP packet (for trace route); nil for other packets
 	Class      Class         // what kind of traffic this is, for colouring
 	Info       string
 	Data       []byte // captured bytes (may be shorter than Length)

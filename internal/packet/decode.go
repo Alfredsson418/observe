@@ -79,7 +79,7 @@ func classify(p *Packet, pkt gopacket.Packet) Class {
 }
 
 // Summarize fills in p's list columns (Src, Dst, Proto, Transport, Info,
-// TTL and Flags), its MAC addresses, DNS and ARP details, its TCP/UDP ports and its Class from pkt, the decoded form of p.Data,
+// TTL and Flags), its MAC addresses, DNS, ARP and ICMP error details, its TCP/UDP ports and its Class from pkt, the decoded form of p.Data,
 // naming ports with names. Each layer it recognizes overrides the less
 // specific one before it, so a DNS packet ends up as "DNS" rather than "UDP"
 // or "IPv4". It changes p in place and returns nothing.
@@ -152,6 +152,7 @@ func Summarize(p *Packet, pkt gopacket.Packet, names *PortNames) {
 		p.Proto = "ICMPv6"
 		p.Info = icmp.TypeCode.String()
 	}
+	p.ICMPErr = NewICMPError(pkt)
 
 	if dns, ok := pkt.Layer(layers.LayerTypeDNS).(*layers.DNS); ok {
 		if p.Proto != "mDNS" {

@@ -34,6 +34,7 @@ type mapNode struct {
 	host   *hostStat // nil for the internet and a gateway known only by MAC
 	bytes  int
 	remote []*hostStat // for the internet: the remote hosts, busiest first
+	hop    int         // its hop on the last trace route; 0 if it isn't on it
 }
 
 // netMap is the network map as last built: its nodes (this machine, the
@@ -87,9 +88,10 @@ func (m Model) mapArea() (w, h int) {
 // "internet" node, and the gateway is pinned on the edge between them. The
 // links join every local host to the gateway, the gateway to the remote
 // nodes, and hosts that talked directly; a link is external when traffic
-// leaves the local network over it. Places are kept steady as in the
-// conversations graph, and the picked node stays picked while it is
-// shown. It returns nothing.
+// leaves the local network over it. The last trace route is drawn as a
+// chain from the gateway through its routers to its target (see
+// mapRoute). Places are kept steady as in the conversations graph, and the
+// picked node stays picked while it is shown. It returns nothing.
 func (m *Model) refreshMap() {
 	gw := m.gatewayMAC()
 	roles := m.roles(gw, m.src.Networks())
@@ -121,6 +123,13 @@ func (m *Model) refreshMap() {
 	}
 	slices.SortFunc(locals, busiest)
 	slices.SortFunc(remotes, busiest)
+	// The last trace route's hops and target get nodes of their own.
+	route := m.mapRoute(roles)
+	onRoute := map[string]bool{}
+	for _, n := range route {
+		onRoute[n.key] = true
+	}
+	remotes = slices.DeleteFunc(remotes, func(n mapNode) bool { return onRoute[n.key] })
 
 	w, h := m.mapArea()
 	room := max(3, w*h/(graphLabelWidth(w)*graphLabelRoom))
@@ -139,6 +148,16 @@ func (m *Model) refreshMap() {
 	index := map[string]int{}
 	for i, n := range nm.nodes {
 		index[n.key] = i
+	}
+	var chain []int // the route's nodes in order, the target last
+	for _, n := range route {
+		i, ok := index[n.key]
+		if !ok {
+			i = len(nm.nodes)
+			index[n.key] = i
+			nm.nodes = append(nm.nodes, n)
+		}
+		chain = append(chain, i)
 	}
 	nodeOf := func(ip string) (int, bool) {
 		if i, ok := index[ip]; ok {
@@ -183,8 +202,17 @@ func (m *Model) refreshMap() {
 	}
 	if gwNode >= 0 {
 		for i := range nm.nodes {
-			link(gwNode, i, outside(i) || goesOut[i]) // every local host is on the gateway's link
+			if !slices.Contains(chain, i) {
+				link(gwNode, i, outside(i) || goesOut[i]) // every local host is on the gateway's link
+			}
 		}
+	}
+	for k, i := range chain { // the route: gateway, hop, hop, …, target
+		prev := gwNode
+		if k > 0 {
+			prev = chain[k-1]
+		}
+		link(prev, i, prev >= 0 && (outside(prev) || outside(i)))
 	}
 	for _, c := range m.convs {
 		a, okA := machineIP(c.a)
@@ -212,6 +240,42 @@ func (m *Model) refreshMap() {
 	}
 	nm.pos = m.mapPlot.PlaceIn(keys, nm.links, zoneOf, zones, w, h)
 	m.netmap = nm
+}
+
+// mapRoute returns the nodes the last trace route draws on the map, in
+// order: the remote routers that answered (at most mapRouteHops, the
+// middle ones left out beyond it), then the target. Routers on the local
+// network (the gateway) are left out, since the chain starts there; roles
+// says which those are. A router not among the hosts counted (the display
+// filter hid it) gets stats of its own. It returns nil when there is no
+// trace or its target isn't counted.
+func (m Model) mapRoute(roles map[string]netRole) []mapNode {
+	r := m.traces[m.lastTrace]
+	if r == nil || m.hosts[r.host] == nil {
+		return nil
+	}
+	var hops []mapNode
+	seen := map[string]bool{r.host: true}
+	for _, h := range r.hops {
+		if h.Addr == "" || seen[h.Addr] || (roles[h.Addr] != roleRemote && m.hosts[h.Addr] != nil) {
+			continue
+		}
+		seen[h.Addr] = true
+		host := m.hosts[h.Addr]
+		if host == nil {
+			host = &hostStat{ip: h.Addr, otherMACs: map[string]bool{}, cleartext: map[string]int{}, hops: -1}
+		}
+		hops = append(hops, mapNode{key: h.Addr, role: roleRemote, host: host, bytes: host.sent + host.recv, hop: h.TTL})
+	}
+	if len(hops) > mapRouteHops {
+		hops = append(hops[:mapRouteHops/2], hops[len(hops)-mapRouteHops/2:]...)
+	}
+	target := m.hosts[r.host]
+	last := 0
+	if len(r.hops) > 0 && r.hops[len(r.hops)-1].Reached {
+		last = r.hops[len(r.hops)-1].TTL
+	}
+	return append(hops, mapNode{key: r.host, role: roles[r.host], host: target, bytes: target.sent + target.recv, hop: last})
 }
 
 // Zones of the map, as mapZones numbers them.
@@ -428,6 +492,9 @@ func (m Model) mapPanel(width, n int) []string {
 		if hops := hopsText(h); hops != "" && node.role == roleRemote {
 			add(plain, " %s", hops)
 		}
+		if node.hop > 0 && node.key != m.lastTrace {
+			add(dim, " hop %d on the route to %s", node.hop, m.lastTrace)
+		}
 		for _, warn := range m.mapWarnings(h) {
 			add(bad, " ! %s", warn)
 		}
@@ -543,8 +610,9 @@ func (m Model) openMap() (tea.Model, tea.Cmd) {
 // of totals shares do what tableKey says; ↑/↓ (k/j) pick the next or
 // previous node, home/end (g/G) the first or last; tab (l) and shift+tab
 // (h) step through the picked host's services and back to none; enter
-// shows the picked node's traffic, or the picked service's. It returns
-// the next model and command.
+// opens the host popup, or shows the picked service's traffic; p opens the
+// scan popup; x stops the scan or else the trace route running; f finds
+// quiet hosts. It returns the next model and command.
 func (m Model) handleMapKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	m.notice = ""
 	if msg.String() == "f" {
@@ -576,9 +644,13 @@ func (m Model) handleMapKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "p":
 		return m.openScan()
 	case "x":
-		if m.scanning.running() {
+		switch {
+		case m.scanning.running():
 			m.stopScan()
 			m.notice, m.noticeErr = "scan stopped · p scan again", false
+		case m.tracing.running():
+			m.stopTrace()
+			m.notice, m.noticeErr = "trace route stopped", false
 		}
 		return m, nil
 	}
@@ -606,6 +678,8 @@ func (m Model) mapHelp() string {
 	items := []widget.HelpItem{{Text: "p scan ports", Priority: 1}, {Text: "f find hosts", Priority: 2}, {Text: "tab service", Priority: 3}}
 	if m.scanning.running() {
 		items = append([]widget.HelpItem{{Text: "x stop scan", Priority: 1}}, items...)
+	} else if m.tracing.running() {
+		items = append([]widget.HelpItem{{Text: "x stop trace", Priority: 1}}, items...)
 	}
 	return m.tableHelp("details", items...)
 }
