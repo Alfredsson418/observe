@@ -71,6 +71,34 @@ func block(typ uint32, body []byte) []byte {
 // nanosecond timestamps, one interface per link type, and each packet's
 // process (if known) as a comment. It returns the first write error.
 func writePcapng(w io.Writer, packets []Packet) error {
+	snaplen := DefaultSnaplen
+	for _, p := range packets {
+		snaplen = max(snaplen, len(p.Data))
+	}
+	nw, err := newNgWriter(w, snaplen)
+	if err != nil {
+		return err
+	}
+	for _, p := range packets {
+		if err := nw.write(p); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ngWriter writes packets one at a time as a pcapng file, adding an
+// interface block the first time it meets each link type.
+type ngWriter struct {
+	w       io.Writer
+	snaplen int
+	ifaces  map[layers.LinkType]uint32
+}
+
+// newNgWriter writes the section header of a pcapng file to w and returns
+// a writer for its packets, which must be at most snaplen bytes each. It
+// returns an error if the header can't be written.
+func newNgWriter(w io.Writer, snaplen int) (*ngWriter, error) {
 	shb := binary.LittleEndian.AppendUint32(nil, byteOrderMagic)
 	shb = binary.LittleEndian.AppendUint16(shb, 1) // version 1.0
 	shb = binary.LittleEndian.AppendUint16(shb, 0)
@@ -78,48 +106,46 @@ func writePcapng(w io.Writer, packets []Packet) error {
 	shb = append(shb, option(optUserAppl, []byte("observe"))...)
 	shb = append(shb, option(optEnd, nil)...)
 	if _, err := w.Write(block(blockSection, shb)); err != nil {
-		return err
+		return nil, err
+	}
+	return &ngWriter{w: w, snaplen: snaplen, ifaces: map[layers.LinkType]uint32{}}, nil
+}
+
+// write writes packet p, with its process (if known) as a comment. It
+// returns the first write error.
+func (n *ngWriter) write(p Packet) error {
+	id, ok := n.ifaces[p.LinkType]
+	if !ok {
+		id = uint32(len(n.ifaces))
+		n.ifaces[p.LinkType] = id
+		idb := binary.LittleEndian.AppendUint16(nil, uint16(p.LinkType))
+		idb = binary.LittleEndian.AppendUint16(idb, 0) // reserved
+		idb = binary.LittleEndian.AppendUint32(idb, uint32(n.snaplen))
+		idb = append(idb, option(optTSResol, []byte{9})...) // 10^-9 s
+		idb = append(idb, option(optEnd, nil)...)
+		if _, err := n.w.Write(block(blockInterface, idb)); err != nil {
+			return err
+		}
 	}
 
-	snaplen := DefaultSnaplen
-	for _, p := range packets {
-		snaplen = max(snaplen, len(p.Data))
+	ts := uint64(p.Time.UnixNano())
+	epb := binary.LittleEndian.AppendUint32(nil, id)
+	epb = binary.LittleEndian.AppendUint32(epb, uint32(ts>>32))
+	epb = binary.LittleEndian.AppendUint32(epb, uint32(ts))
+	epb = binary.LittleEndian.AppendUint32(epb, uint32(len(p.Data)))
+	epb = binary.LittleEndian.AppendUint32(epb, uint32(max(p.Length, len(p.Data))))
+	epb = append(epb, pad4(append([]byte(nil), p.Data...))...)
+	if p.Process != "" {
+		dir := "received"
+		if p.Sent {
+			dir = "sent"
+		}
+		c := fmt.Sprintf("process: %s (pid %d, %s)", p.Process, p.PID, dir)
+		epb = append(epb, option(optComment, []byte(c))...)
 	}
-	ifaces := map[layers.LinkType]uint32{}
-	for _, p := range packets {
-		id, ok := ifaces[p.LinkType]
-		if !ok {
-			id = uint32(len(ifaces))
-			ifaces[p.LinkType] = id
-			idb := binary.LittleEndian.AppendUint16(nil, uint16(p.LinkType))
-			idb = binary.LittleEndian.AppendUint16(idb, 0) // reserved
-			idb = binary.LittleEndian.AppendUint32(idb, uint32(snaplen))
-			idb = append(idb, option(optTSResol, []byte{9})...) // 10^-9 s
-			idb = append(idb, option(optEnd, nil)...)
-			if _, err := w.Write(block(blockInterface, idb)); err != nil {
-				return err
-			}
-		}
-
-		ts := uint64(p.Time.UnixNano())
-		epb := binary.LittleEndian.AppendUint32(nil, id)
-		epb = binary.LittleEndian.AppendUint32(epb, uint32(ts>>32))
-		epb = binary.LittleEndian.AppendUint32(epb, uint32(ts))
-		epb = binary.LittleEndian.AppendUint32(epb, uint32(len(p.Data)))
-		epb = binary.LittleEndian.AppendUint32(epb, uint32(max(p.Length, len(p.Data))))
-		epb = append(epb, pad4(append([]byte(nil), p.Data...))...)
-		if p.Process != "" {
-			dir := "received"
-			if p.Sent {
-				dir = "sent"
-			}
-			c := fmt.Sprintf("process: %s (pid %d, %s)", p.Process, p.PID, dir)
-			epb = append(epb, option(optComment, []byte(c))...)
-		}
-		epb = append(epb, option(optEnd, nil)...)
-		if _, err := w.Write(block(blockEnhanced, epb)); err != nil {
-			return fmt.Errorf("write packet %d: %w", p.No, err)
-		}
+	epb = append(epb, option(optEnd, nil)...)
+	if _, err := n.w.Write(block(blockEnhanced, epb)); err != nil {
+		return fmt.Errorf("write packet %d: %w", p.No, err)
 	}
 	return nil
 }

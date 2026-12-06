@@ -159,21 +159,21 @@ func TestDisplayFilterKeepsSelection(t *testing.T) {
 }
 
 // TestDisplayFilterSurvivesTrim checks that the shown list stays correct
-// when the oldest packets are dropped for going over maxPackets.
+// when the oldest packets are dropped for going over m.maxPackets.
 func TestDisplayFilterSurvivesTrim(t *testing.T) {
 	m, _ := filterable(t, 0)
 	m = setFilter(t, m, "udp")
 
 	template := []capture.Packet{makePacket(t, 0, true), makePacket(t, 0, false)}
-	batch := make([]capture.Packet, maxPackets+11)
+	batch := make([]capture.Packet, m.maxPackets+11)
 	for i := range batch {
 		batch[i] = template[i%2]
 		batch[i].No = i + 1
 	}
 	m.appendPackets(batch)
 
-	if len(m.packets) != maxPackets {
-		t.Fatalf("held %d, want %d", len(m.packets), maxPackets)
+	if len(m.packets) != m.maxPackets {
+		t.Fatalf("held %d, want %d", len(m.packets), m.maxPackets)
 	}
 	udp := 0
 	for _, p := range m.packets {

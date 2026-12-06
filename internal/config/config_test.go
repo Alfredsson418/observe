@@ -127,6 +127,8 @@ func TestLoadErrors(t *testing.T) {
 		{"repeated protocol", `{"colour_rules": [{"protocol": "SSH", "colour": "red"}, {"protocol": "ssh", "colour": "blue"}]}`, "listed twice"},
 		{"unknown colour", `{"colour_rules": [{"port": 80, "colour": "mauve"}]}`, `"mauve", which is not in palette`},
 		{"no columns", `{"columns": []}`, "at least one column"},
+		{"too few packets", `{"max_packets": 10}`, "max_packets: 10 is out of range"},
+		{"too many packets", `{"max_packets": 100000000}`, "out of range"},
 		{"unknown column", `{"columns": ["no", "size"]}`, `unknown column "size"`},
 		{"repeated column", `{"columns": ["info", "no", "info"]}`, `"info" is listed twice`},
 	}
@@ -151,6 +153,7 @@ func TestSaveRoundTrip(t *testing.T) {
 	cfg := Default()
 	cfg.Colours = false
 	cfg.Columns = []string{"info", "ttl", "no"}
+	cfg.MaxPackets, cfg.DiskCache = 50000, true
 	cfg.Rules = []Rule{{Port: 5432, Colour: "blue"}, {Protocol: "SSH", Colour: "red"}, {Process: "Google Chrome", Colour: "green"}}
 	if err := Save(path, cfg); err != nil {
 		t.Fatal(err)

@@ -38,11 +38,12 @@ func processView(t *testing.T, width int) Model {
 }
 
 // TestProcessView checks the totals per program, busiest first, the way
-// back, enter filtering the list to a program, and c clearing the totals.
+// back, enter filtering the list to a program (and the tab with it, until
+// the filter is cleared), and c clearing the totals.
 func TestProcessView(t *testing.T) {
-	m := send(processView(t, 120), key("p"))
+	m := send(processView(t, 120), key("right"))
 	if m.mode != modeProcesses {
-		t.Fatal("p should open the process view")
+		t.Fatal("→ should open the Processes tab, next to Packets")
 	}
 	if got := strings.Join(m.procNames, ","); got != "Google Chrome Helper,curl,(no process)" {
 		t.Fatalf("rows %q, want busiest first", got)
@@ -62,24 +63,35 @@ func TestProcessView(t *testing.T) {
 		t.Fatalf("enter should show curl's 3 packets, got filter %q and %d shown", m.filter.String(), len(m.shown))
 	}
 
-	m = send(m, key("p"), key("G"), key("enter"))
+	if m = send(m, key("right")); strings.Join(m.procNames, ",") != "curl" || m.procs["curl"].packets != 3 {
+		t.Fatalf("with the filter set, the tab should count only curl: %v", m.procNames)
+	}
+	if !strings.Contains(stripANSI(m.View()), `display filter process "curl"`) {
+		t.Error("the title should say the tab is filtered")
+	}
+	m = send(m, key("esc"), key("/"), key("ctrl+u"), key("enter"), key("right"))
+	if m.filter != nil || len(m.procNames) != 3 || m.procs["Google Chrome Helper"].bytes != 5010 {
+		t.Fatalf("clearing the filter should bring back every program's totals: %q %v", m.filter.String(), m.procNames)
+	}
+
+	m = send(m, key("G"), key("enter"))
 	if m.mode != modeProcesses || !strings.Contains(lastLine(m), "can't be filtered") {
 		t.Fatalf("enter on (no process) should explain, got %q", lastLine(m))
 	}
 	if m = send(m, key("esc")); m.mode != modeNormal {
 		t.Fatal("esc should go back to the packets")
 	}
-	if m = send(m, key("c"), key("p")); len(m.procNames) != 0 {
+	if m = send(m, key("c"), key("right")); len(m.procNames) != 0 {
 		t.Fatalf("c should clear the totals too, still %v", m.procNames)
 	}
 }
 
 // TestProcessViewWayOut checks the process view's bottom line names the
-// ways out at every width, and that captures without processes say why p
-// does nothing.
+// ways out at every width, and that captures without processes have no
+// Processes tab.
 func TestProcessViewWayOut(t *testing.T) {
 	for _, width := range []int{50, 80, 120} {
-		m := send(processView(t, width), key("p"))
+		m := send(processView(t, width), key("right"))
 		line := lastLine(m)
 		if !containsAll(line, "q quit", "b setup", "esc packets") {
 			t.Errorf("width %d: ways out missing: %q", width, line)
@@ -89,10 +101,39 @@ func TestProcessViewWayOut(t *testing.T) {
 		}
 	}
 	m, _ := stoppable(t, 2, nil)
-	if m = send(m, key("p")); m.mode != modeNormal || !strings.Contains(lastLine(m), "no processes") {
-		t.Fatalf("p without processes should explain: %q", lastLine(m))
+	if m = send(m, key("right")); m.mode != modeConversations {
+		t.Fatalf("without processes, → should skip the Processes tab, got mode %v", m.mode)
 	}
-	if strings.Contains(m.helpLine(), "p processes") {
-		t.Error("help should not offer p without processes")
+	if strings.Contains(stripANSI(m.View()), "Processes") {
+		t.Error("the tab bar should not offer Processes without processes")
+	}
+}
+
+// TestProcessActivity checks the activity graph (blank where quiet,
+// scaled to its busiest bar) and that a live capture's clock moves on
+// without packets, so a quiet program's rate falls to zero.
+func TestProcessActivity(t *testing.T) {
+	s := &procStat{pids: map[int]bool{}}
+	base := time.Unix(1_700_000_000, 0)
+	for _, sec := range []int{0, 1, 2, 30} {
+		s.add(capture.Packet{Time: base.Add(time.Duration(sec) * time.Second), Length: 100})
+	}
+	s.add(capture.Packet{Time: base.Add(59 * time.Second), Length: 800})
+	got := []rune(s.spark(base.Unix() + 59))
+	if len(got) != sparkCells || got[0] != '▃' || got[1] != ' ' || got[10] != '▁' || got[sparkCells-1] != '█' {
+		t.Fatalf("spark %q", string(got))
+	}
+	if s.rate(base.Unix()+59) != 800/rateWindow || s.rate(base.Unix()+120) != 0 {
+		t.Errorf("rates %d and %d", s.rate(base.Unix()+59), s.rate(base.Unix()+120))
+	}
+
+	m := send(processView(t, 140), key("right"))
+	if !strings.Contains(stripANSI(m.View()), "Last minute") {
+		t.Error("the process view should show the activity graph")
+	}
+	before := m.procsNow
+	m.clockWall = m.clockWall.Add(-10 * time.Second) // as if 10 s passed
+	if m = send(m, tickMsg{}); m.procsNow != before+10 || m.procs["curl"].rate(m.procsNow) != 0 {
+		t.Errorf("the clock should move on 10 s, from %d to %d", before, m.procsNow)
 	}
 }

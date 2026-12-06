@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 
@@ -27,10 +28,11 @@ type procStat struct {
 	bytes          int // all bytes, sent or received
 	sent, received int // bytes; both 0 for packets without a process
 
-	// Bytes per second of packet time over the last rateWindow seconds, as
-	// a ring indexed by second; secs says which second each slot holds.
-	recent [rateWindow]int
-	secs   [rateWindow]int64
+	// Bytes per second of packet time over the last sparkSeconds seconds,
+	// for the rate and the activity graph, as a ring indexed by second;
+	// secs says which second each slot holds.
+	recent [sparkSeconds]int
+	secs   [sparkSeconds]int64
 }
 
 // add counts packet p, which belongs to s.
@@ -46,51 +48,99 @@ func (s *procStat) add(p capture.Packet) {
 		}
 	}
 	sec := p.Time.Unix()
-	i := int(sec % rateWindow)
+	i := int(sec % sparkSeconds)
 	if s.secs[i] != sec {
 		s.secs[i], s.recent[i] = sec, 0
 	}
 	s.recent[i] += p.Length
 }
 
+// bytesAt returns the bytes s had in second sec (Unix time), 0 if none or
+// if that second is no longer held.
+func (s *procStat) bytesAt(sec int64) int {
+	i := int(sec % sparkSeconds)
+	if sec < 0 || s.secs[i] != sec {
+		return 0
+	}
+	return s.recent[i]
+}
+
 // rate returns s's average bytes per second over the rateWindow seconds up
 // to now, a Unix time in seconds.
 func (s *procStat) rate(now int64) int {
 	total := 0
-	for i, sec := range s.secs {
-		if now-sec < rateWindow && sec <= now {
-			total += s.recent[i]
-		}
+	for sec := now - rateWindow + 1; sec <= now; sec++ {
+		total += s.bytesAt(sec)
 	}
 	return total / rateWindow
 }
 
-// countProcess adds packet p to the per-program totals, and moves the
-// rate's clock to p's time. It returns nothing.
-func (m *Model) countProcess(p capture.Packet) {
+// sparkLevels are the bars of the activity graph, lowest first.
+var sparkLevels = []rune("▁▂▃▄▅▆▇█")
+
+// spark returns s's activity graph: sparkCells bars for the sparkSeconds
+// seconds up to now (a Unix time in seconds), oldest on the left, each the
+// bytes of its few seconds scaled to the busiest bar of the graph. Bars with
+// no traffic are blank.
+func (s *procStat) spark(now int64) string {
+	per := int64(sparkSeconds / sparkCells)
+	sums := make([]int, sparkCells)
+	top := 0
+	for c := range sums {
+		start := now - sparkSeconds + 1 + int64(c)*per
+		for sec := start; sec < start+per; sec++ {
+			sums[c] += s.bytesAt(sec)
+		}
+		top = max(top, sums[c])
+	}
+	out := make([]rune, sparkCells)
+	for c, n := range sums {
+		out[c] = ' '
+		if n > 0 {
+			out[c] = sparkLevels[min(n*len(sparkLevels)/(top+1), len(sparkLevels)-1)]
+		}
+	}
+	return string(out)
+}
+
+// countProcess adds packet p to the per-program totals. It returns
+// nothing.
+func (t *totals) countProcess(p capture.Packet) {
 	name := p.Process
 	if name == "" {
 		name = noProcess
 	}
-	s, ok := m.procs[name]
+	s, ok := t.procs[name]
 	if !ok {
 		s = &procStat{name: name, pids: map[int]bool{}}
-		m.procs[name] = s
+		t.procs[name] = s
 	}
 	s.add(p)
-	m.procsNow = max(m.procsNow, p.Time.Unix())
 }
 
-// procColumns returns the process view's columns for a terminal width
-// cells wide: the name takes what the fixed-width numbers leave, but at
-// least 16 cells.
-func procColumns(width int) []column {
-	const pids, packets, size, ncols = 12, 9, 10, 6
-	name := max(width-(pids+packets+4*size)-2*ncols-2, 16)
-	return []column{
-		{"Process", name}, {"PID", pids}, {"Packets", packets},
-		{"Sent", size}, {"Received", size}, {"Rate", size},
+// advanceClock moves the views' clock (procsNow) on by the wall-clock time
+// since the newest packet arrived, while a live capture runs, so the rates
+// and graphs of a quiet program fall to zero instead of freezing. Files and
+// stopped captures keep the time of their newest packet. It reports
+// whether the clock moved to a new second.
+func (m *Model) advanceClock() bool {
+	if m.src.IsFile() || m.stopped || m.userStopped || m.clockWall.IsZero() {
+		return false
 	}
+	now := m.clockPacket.Add(time.Since(m.clockWall)).Unix()
+	if now <= m.procsNow {
+		return false
+	}
+	m.procsNow = now
+	return true
+}
+
+// procColumns lists the process view's columns: the name takes what the
+// others leave; the counts, then the activity graph, make way on narrow
+// screens.
+var procColumns = []tableColumn{
+	{"Process", 0, 0}, {"PID", 12, 3}, {"Packets", 9, 3}, {"Sent", 10, 2},
+	{"Received", 10, 2}, {"Rate", 10, 0}, {"Last minute", sparkCells, 1},
 }
 
 // refreshProcesses rebuilds the process view's rows from the totals,
@@ -110,6 +160,7 @@ func (m *Model) refreshProcesses() {
 	if i := m.procList.Cursor(); i >= 0 && i < len(m.procNames) {
 		selected = m.procNames[i]
 	}
+	keep, cols := fitTable(procColumns, m.width)
 	rows := make([]row, len(stats))
 	m.procNames = make([]string, len(stats))
 	cursor := 0
@@ -119,9 +170,10 @@ func (m *Model) refreshProcesses() {
 			pid = pidText(s.pids)
 			sent, received = humanBytes(s.sent), humanBytes(s.received)
 		}
-		rows[i] = row{cells: []string{
+		rows[i] = row{cells: pick([]string{
 			s.name, pid, strconv.Itoa(s.packets), sent, received, humanBytes(s.rate(m.procsNow)) + "/s",
-		}}
+			s.spark(m.procsNow),
+		}, keep)}
 		if s.name != noProcess {
 			rows[i].process = s.name // for process colour rules
 		}
@@ -131,7 +183,7 @@ func (m *Model) refreshProcesses() {
 		}
 	}
 
-	m.procList = m.tableList(m.procList, procColumns(m.width), rows, cursor)
+	m.procList = m.tableList(m.procList, cols, rows, cursor)
 }
 
 // pidText describes the process ids in pids for the PID column: the id if
@@ -157,30 +209,16 @@ func (m Model) openProcesses() (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// handleProcessesKey applies key press msg to the process view: p or esc
-// goes back to the packets, t switches to the conversations view, enter shows the highlighted program's packets
-// (as a display filter), q and b leave as in the packet view, s stops the
-// capture, and movement keys move the highlight. It returns the next model
-// and command.
+// handleProcessesKey applies key press msg to the process view: enter
+// shows the highlighted program's packets (as a display filter), the keys
+// every view of totals shares do what tableKey says, and movement keys move
+// the highlight. It returns the next model and command.
 func (m Model) handleProcessesKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	m.notice = ""
-	switch msg.String() {
-	case "p", "esc":
-		m.mode = modeNormal
-		return m, nil
-	case "t":
-		return m.openConversations()
-	case "q":
-		return m.leave(quit)
-	case "b":
-		if m.back == nil {
-			return m, nil
-		}
-		return m.leave(goBack)
-	case "s":
-		m.stopCapture()
-		return m, nil
-	case "enter":
+	if next, cmd, ok := m.tableKey(msg.String()); ok {
+		return next, cmd
+	}
+	if msg.String() == "enter" {
 		return m.showProcess()
 	}
 	m.procList.Update(msg)
@@ -213,12 +251,4 @@ func (m Model) showProcess() (tea.Model, tea.Cmd) {
 }
 
 // processesHelp returns the process view's key help, fitted to the width.
-func (m Model) processesHelp() string {
-	items := []helpItem{{"q quit", 0}}
-	if m.back != nil {
-		items = append(items, helpItem{"b setup", 0})
-	}
-	items = append(items, helpItem{"esc packets", 0}, helpItem{"enter show its packets", 1}, helpItem{"↑/↓ select", 2},
-		helpItem{"t conversations", 3})
-	return fitHelp(items, m.width)
-}
+func (m Model) processesHelp() string { return m.tableHelp("show its packets") }

@@ -26,6 +26,26 @@ const maxHosts = 50000
 // problems; beyond it the oldest are forgotten.
 const maxFlows = 50000
 
+// maxUnacked is how many unacknowledged segments per connection direction
+// a capture remembers to time their ACKs.
+const maxUnacked = 64
+
+// maxDNSQueries is how many unanswered DNS queries a capture remembers to
+// time their answers; beyond it the oldest are forgotten.
+const maxDNSQueries = 10000
+
+// cacheDirName is the folder in the system's temporary directory where
+// disk caches go (see DefaultCacheDir).
+const cacheDirName = "observe"
+
+// cacheQueue is how many batches of packets a disk cache queues for
+// writing; if the disk falls this far behind, the cache stops (see
+// Cache.Add) rather than hold up the screen.
+const cacheQueue = 256
+
+// cacheBuffer is the size of a disk cache's write buffer in bytes.
+const cacheBuffer = 1 << 20
+
 // outOfOrderTime is how soon after newer data a segment with older data
 // must come to count as out of order rather than a retransmission. A
 // retransmission waits at least a round trip; reordering in the network

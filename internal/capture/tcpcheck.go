@@ -30,6 +30,18 @@ type tcpDir struct {
 	acked     bool      // ack and win are set
 	dupAcks   int       // duplicate ACKs in a row
 	keepAlive bool      // the last segment was a keep-alive
+
+	// Segments sent this way and not yet acknowledged, oldest first, to
+	// time the ACKs that come back: where each ends and when it was sent.
+	// At most maxUnacked are kept.
+	unacked []sentSegment
+}
+
+// sentSegment is one segment waiting for its ACK: the sequence number
+// after it, and when it was seen.
+type sentSegment struct {
+	end uint32
+	at  time.Time
 }
 
 // flowKey names one direction of a TCP connection: source and destination
@@ -70,8 +82,9 @@ func (t *tcpTracker) dir(k flowKey) *tcpDir {
 // check looks at p, whose decoded form is pkt, for TCP problems. If it
 // finds one it sets p.Problem, puts the problem in front of p.Info (as
 // "[Retransmission] ..."), and makes p's class ClassTCPProblem unless it is
-// malformed or a reset, which matter more. Packets that aren't TCP over IP
-// are left alone. It returns nothing.
+// malformed or a reset, which matter more. If p acknowledges data seen
+// going the other way, it sets p.RTT to the time since that data was seen.
+// Packets that aren't TCP over IP are left alone. It returns nothing.
 func (t *tcpTracker) check(p *Packet, pkt gopacket.Packet) {
 	tcp, ok := pkt.TransportLayer().(*layers.TCP)
 	if !ok {
@@ -96,6 +109,9 @@ func (t *tcpTracker) check(p *Packet, pkt gopacket.Packet) {
 		problem = d.sequence(tcp, segLen, p.Time)
 		if problem == "" && tcp.Window == 0 && !tcp.SYN && !tcp.FIN {
 			problem = ProblemZeroWindow
+		}
+		if tcp.ACK && rev != nil {
+			p.RTT = rev.ackedBy(tcp.Ack, p.Time)
 		}
 		dup := d.acknowledge(tcp, segLen, rev)
 		if problem == "" && dup > 0 {
@@ -122,14 +138,17 @@ func (t *tcpTracker) check(p *Packet, pkt gopacket.Packet) {
 func (d *tcpDir) sequence(tcp *layers.TCP, segLen uint32, now time.Time) string {
 	seq := tcp.Seq
 	d.keepAlive = false
+	end := seq + segLen
 	if !d.known || tcp.SYN {
-		d.known, d.nextSeq, d.advanced = true, seq+segLen, now
+		d.known, d.nextSeq, d.advanced, d.unacked = true, end, now, nil
+		if segLen > 0 {
+			d.wait(end, now)
+		}
 		return ""
 	}
 	if segLen == 0 {
 		return ""
 	}
-	end := seq + segLen
 	problem := ""
 	switch diff := int32(seq - d.nextSeq); {
 	case diff > 0:
@@ -141,10 +160,44 @@ func (d *tcpDir) sequence(tcp *layers.TCP, segLen uint32, now time.Time) string 
 	case diff < 0:
 		problem = ProblemRetransmission
 	}
+	if problem == ProblemRetransmission || problem == ProblemOutOfOrder {
+		// An ACK for resent data can't say which copy it answers (Karn's
+		// rule), so don't time anything sent so far.
+		d.unacked = nil
+	}
 	if int32(end-d.nextSeq) > 0 { // serial number arithmetic: wraps at 2^32
 		d.nextSeq, d.advanced = end, now
+		if problem == "" {
+			d.wait(end, now)
+		}
 	}
 	return problem
+}
+
+// wait records that data up to end was sent at time now and waits for its
+// ACK, forgetting the oldest segment if maxUnacked are already waiting. It
+// returns nothing.
+func (d *tcpDir) wait(end uint32, now time.Time) {
+	if len(d.unacked) >= maxUnacked {
+		d.unacked = d.unacked[1:]
+	}
+	d.unacked = append(d.unacked, sentSegment{end, now})
+}
+
+// ackedBy takes an acknowledgement ack, seen at time now, for data sent in
+// direction d. It forgets every segment ack covers and returns the time
+// since the newest of them was sent, or 0 if it covers none.
+func (d *tcpDir) ackedBy(ack uint32, now time.Time) time.Duration {
+	n := 0
+	for n < len(d.unacked) && int32(ack-d.unacked[n].end) >= 0 {
+		n++
+	}
+	if n == 0 {
+		return 0
+	}
+	rtt := now.Sub(d.unacked[n-1].at)
+	d.unacked = d.unacked[n:]
+	return max(rtt, 0)
 }
 
 // acknowledge updates d with the acknowledgement in tcp, which takes up

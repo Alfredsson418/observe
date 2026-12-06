@@ -3,7 +3,6 @@ package ui
 
 import (
 	"fmt"
-	"slices"
 	"time"
 
 	"github.com/charmbracelet/bubbles/textinput"
@@ -11,6 +10,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/Alfredsson418/observe/internal/capture"
+	"github.com/Alfredsson418/observe/internal/config"
 )
 
 // tickMsg tells Update to pull newly captured packets off the channel.
@@ -26,8 +26,9 @@ const (
 	modeConfirm                   // asking what to do with unsaved packets
 	modeFilter                    // typing a display filter
 	modeOptions                   // the analysis options popup is open
-	modeProcesses                 // the process view (p) replaces the list
-	modeConversations             // the conversations view (t) replaces the list
+	modeProcesses                 // the Processes tab replaces the list
+	modeConversations             // the Conversations tab replaces the list
+	modeNames                     // the DNS tab replaces the list
 )
 
 // Model is the whole UI state: the packet list, the detail pane, the view
@@ -73,19 +74,42 @@ type Model struct {
 	bytes  int
 	counts map[string]int
 
-	// The process view: totals per program, the time its rates are
-	// measured to (Unix seconds of the newest packet), its list, and the
-	// program on each of the list's rows.
-	procs     map[string]*procStat
+	// Where packets are kept: at most maxPackets in memory, and, when
+	// diskCache is on, every packet in cache too (cacheAdded of them so
+	// far, counting those still being written). cache is nil when off.
+	maxPackets int
+	diskCache  bool
+	cache      *capture.Cache
+	cacheAdded int
+
+	// The totals the Processes, Conversations and DNS tabs show: of the
+	// packets that pass the display filter, or of all when there is none.
+	// While a filter is set, everything keeps the totals of all packets,
+	// so clearing the filter brings them back.
+	totals
+	everything totals
+
+	// The Processes tab: the time its rates are measured to (Unix seconds
+	// of the newest packet), its list, and the program on each of the
+	// list's rows.
 	procsNow  int64
 	procList  packetList
 	procNames []string
 
-	// The conversations view: totals per connection, by key (convKey),
-	// its list, and the connection on each of the list's rows.
-	convs    map[string]*convStat
+	// The clock of the views of totals in a live capture: the wall-clock
+	// time the newest packet arrived, and its packet time, so rates and
+	// graphs keep moving (and fall to zero) when no packets come.
+	clockWall, clockPacket time.Time
+
+	// The Conversations tab: its list, and the connection (by convKey) on
+	// each of the list's rows.
 	convList packetList
 	convKeys []string
+
+	// The DNS tab: its list, and the name (with its type) on each of the
+	// list's rows.
+	nameList packetList
+	nameKeys []string
 
 	back          func() tea.Model // builds the setup screen; nil if unavailable
 	prefs         *Prefs           // settings, shared with the setup screen
@@ -131,14 +155,16 @@ func New(src Source, in <-chan capture.Packet, prefs *Prefs) Model {
 		detail:  viewport.New(0, 0),
 		follow:  true,
 		counts:  map[string]int{},
-		procs:   map[string]*procStat{},
-		convs:   map[string]*convStat{},
+		totals:  newTotals(),
 		prefs:   orDefault(prefs),
 	}
 	m.list.applyConfig(m.prefs.Config)
 	m.hostnames = m.prefs.Config.Hostnames
 	m.columns = newColumnChoices(m.prefs.Config.Columns)
 	m.setColumns()
+	m.maxPackets = max(m.prefs.Config.MaxPackets, config.MinPackets)
+	m.diskCache = m.prefs.Config.DiskCache
+	m.startCache()
 	return m
 }
 
@@ -166,6 +192,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case tickMsg:
 		m.drain()
+		if m.advanceClock() {
+			m.refreshTables()
+		}
 		return m, tick()
 
 	case savedMsg:
@@ -210,6 +239,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if msg.String() == "ctrl+c" {
 		m.src.Stop()
+		m.stopCache()
 		return m, tea.Quit
 	}
 	switch m.mode {
@@ -225,6 +255,8 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.handleProcessesKey(msg)
 	case modeConversations:
 		return m.handleConversationsKey(msg)
+	case modeNames:
+		return m.handleNamesKey(msg)
 	}
 	m.notice = ""
 
@@ -233,10 +265,10 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.openFilter()
 	case "o":
 		return m.openOptions()
-	case "p":
-		return m.openProcesses()
-	case "t":
-		return m.openConversations()
+	case "left":
+		return m.switchTab(-1)
+	case "right":
+		return m.switchTab(1)
 	case "q":
 		return m.leave(quit)
 	case "b":
@@ -287,8 +319,12 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.total, m.bytes = 0, 0
 		m.savedReceived = m.received // nothing left unsaved
 		m.counts = map[string]int{}
-		m.procs, m.procsNow = map[string]*procStat{}, 0
-		m.convs = map[string]*convStat{}
+		m.totals, m.procsNow = newTotals(), 0
+		m.stopCache() // its packets are cleared too
+		m.startCache()
+		if m.filter != nil {
+			m.everything = newTotals()
+		}
 		m.list.SetRows(nil)
 		m.detail.SetContent("")
 		m.detailFor = 0
@@ -352,7 +388,7 @@ func (m *Model) stopCapture() {
 
 // drain takes up to maxPerTick packets from the capture channel without
 // blocking. They go to the list, or to the pending buffer while paused (which
-// keeps only the newest maxPackets). If the channel has closed, it marks the
+// keeps only the newest m.maxPackets). If the channel has closed, it marks the
 // capture as stopped. It takes no arguments and returns nothing.
 func (m *Model) drain() {
 	var batch []capture.Packet
@@ -373,16 +409,26 @@ loop:
 		return
 	}
 	m.received += len(batch)
-	for _, p := range batch {
-		m.countProcess(p) // counted even while paused
-		m.countConversation(p)
+	if m.cache != nil {
+		m.cache.Add(batch)
+		m.cacheAdded += len(batch)
 	}
+	for _, p := range batch { // counted even while paused
+		m.procsNow = max(m.procsNow, p.Time.Unix())
+		if m.filter == nil {
+			m.totals.count(p)
+			continue
+		}
+		m.everything.count(p)
+		if m.filter.Match(p) {
+			m.totals.count(p)
+		}
+	}
+	m.clockWall, m.clockPacket = time.Now(), batch[len(batch)-1].Time
 	m.refreshTables()
 	if m.paused {
 		m.pending = append(m.pending, batch...)
-		if over := len(m.pending) - maxPackets; over > 0 {
-			m.pending = m.pending[over:]
-		}
+		m.trimPending()
 		return
 	}
 	m.appendPackets(batch)
@@ -390,7 +436,7 @@ loop:
 
 // appendPackets adds the packets in batch to the list and the counters, and
 // to the table when they pass the display filter, then drops the oldest
-// packets beyond maxPackets. The cursor jumps to the newest shown packet when
+// packets beyond m.maxPackets. The cursor jumps to the newest shown packet when
 // following, and otherwise stays on the same packet. An empty batch does
 // nothing. It returns nothing.
 func (m *Model) appendPackets(batch []capture.Packet) {
@@ -413,20 +459,7 @@ func (m *Model) appendPackets(batch []capture.Packet) {
 			m.shownRows = append(m.shownRows, r)
 		}
 	}
-	if over := len(m.packets) - maxPackets; over > 0 {
-		// Copy so the dropped prefix can be garbage collected.
-		m.packets = append([]capture.Packet(nil), m.packets[over:]...)
-		m.rows = append([]row(nil), m.rows[over:]...)
-		// Forget shown entries for dropped packets and shift the rest down.
-		gone, _ := slices.BinarySearch(m.shown, over)
-		shown := make([]int, 0, len(m.shown)-gone)
-		for _, i := range m.shown[gone:] {
-			shown = append(shown, i-over)
-		}
-		m.shown = shown
-		m.shownRows = append([]row(nil), m.shownRows[gone:]...)
-		cursor = max(cursor-gone, 0)
-	}
+	cursor = m.trim(cursor)
 	m.list.SetRows(m.shownRows)
 	if m.follow {
 		m.list.GotoBottom()

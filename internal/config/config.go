@@ -82,13 +82,15 @@ type Known struct {
 
 // Config is the whole settings file.
 type Config struct {
-	Colours   bool              `json:"colours"`      // colour rows at all
-	Hostnames bool              `json:"hostnames"`    // show learned names instead of addresses
-	Columns   []string          `json:"columns"`      // the packet list's columns, by id, in order
-	Classes   map[string]Class  `json:"classes"`      // by class id, e.g. "tcp_reset"
-	Palette   []PaletteColour   `json:"palette"`      // colours rules can use
-	Rules     []Rule            `json:"colour_rules"` // first match wins
-	PortNames map[uint16]string `json:"port_names"`   // names that beat /etc/services
+	Colours    bool              `json:"colours"`      // colour rows at all
+	Hostnames  bool              `json:"hostnames"`    // show learned names instead of addresses
+	Columns    []string          `json:"columns"`      // the packet list's columns, by id, in order
+	MaxPackets int               `json:"max_packets"`  // packets kept in memory before the oldest go
+	DiskCache  bool              `json:"disk_cache"`   // also write every packet to a cache file
+	Classes    map[string]Class  `json:"classes"`      // by class id, e.g. "tcp_reset"
+	Palette    []PaletteColour   `json:"palette"`      // colours rules can use
+	Rules      []Rule            `json:"colour_rules"` // first match wins
+	PortNames  map[uint16]string `json:"port_names"`   // names that beat /etc/services
 }
 
 // Default returns the default settings from default.jsonc. It panics if
@@ -219,7 +221,16 @@ func (c Colour) check(what string) error {
 	return nil
 }
 
+// MinPackets and MaxPackets are the smallest and largest max_packets
+// allowed: fewer makes the list useless, more risks running out of memory
+// (each packet takes about its size plus 500 bytes).
+const (
+	MinPackets = 1000
+	MaxPackets = 10_000_000
+)
+
 // Validate checks c for mistakes a user could make when editing the file:
+// max_packets out of range,
 // classes not in known.Classes, columns not in known.Columns (or none, or
 // one twice), bad colour values, an empty or ambiguous palette,
 // and colour rules that don't have exactly one of port, protocol and
@@ -249,6 +260,10 @@ func (c Config) Validate(known Known) error {
 		case slices.Contains(c.Columns[:i], id):
 			return fmt.Errorf("columns: %q is listed twice", id)
 		}
+	}
+
+	if c.MaxPackets < MinPackets || c.MaxPackets > MaxPackets {
+		return fmt.Errorf("max_packets: %d is out of range; use %d to %d", c.MaxPackets, MinPackets, MaxPackets)
 	}
 
 	if len(c.Palette) == 0 {

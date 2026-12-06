@@ -33,7 +33,7 @@ const (
 )
 
 // unsaved returns how many packets have arrived since the last save or
-// clear. Packets dropped from the list for being over maxPackets count too.
+// clear. Packets dropped from the list for being over m.maxPackets count too.
 func (m Model) unsaved() int {
 	return m.received - m.savedReceived
 }
@@ -42,24 +42,27 @@ func (m Model) unsaved() int {
 // there are any, it asks first and returns the model in confirm mode;
 // otherwise it acts at once, as finish does.
 func (m Model) leave(action leaveAction) (tea.Model, tea.Cmd) {
-	if m.unsaved() > 0 && len(m.packets)+len(m.pending) > 0 {
+	if m.unsaved() > 0 && m.saveCount() > 0 {
 		m.mode, m.after = modeConfirm, action
 		return m, nil
 	}
 	return m.finish(action)
 }
 
-// finish carries out action without asking. For quit it stops the capture
-// and returns tea.Quit. For goBack it stops the capture and returns the
+// finish carries out action without asking. For quit it stops the capture,
+// deletes the disk cache and returns tea.Quit. For goBack it does the same
+// but returns the
 // screen built by m.back, sized to the terminal, with its first command. For
 // stay it returns m unchanged and no command.
 func (m Model) finish(action leaveAction) (tea.Model, tea.Cmd) {
 	switch action {
 	case quit:
 		m.src.Stop()
+		m.stopCache()
 		return m, tea.Quit
 	case goBack:
 		m.src.Stop()
+		m.stopCache()
 		next := m.back()
 		if m.width > 0 {
 			next, _ = next.Update(tea.WindowSizeMsg{Width: m.width, Height: m.height})
@@ -91,7 +94,7 @@ func (m Model) handleConfirmKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 // is nothing to save it shows a notice instead. It returns the updated model
 // and the command that starts the field's cursor blinking.
 func (m Model) promptSave(action leaveAction) (tea.Model, tea.Cmd) {
-	if len(m.packets)+len(m.pending) == 0 {
+	if m.saveCount() == 0 {
 		m.mode, m.after = modeNormal, stay
 		m.notice, m.noticeErr = "nothing to save", true
 		return m, nil
@@ -103,7 +106,8 @@ func (m Model) promptSave(action leaveAction) (tea.Model, tea.Cmd) {
 }
 
 // handleSaveKey edits the file name with key press msg. Enter starts saving
-// in the background and returns the command that does it; esc cancels the
+// in the background (from the disk cache when it is on, so every packet is
+// saved) and returns the command that does it; esc cancels the
 // save and any pending action. It returns the next model and command.
 func (m Model) handleSaveKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
@@ -115,6 +119,9 @@ func (m Model) handleSaveKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.mode = modeNormal
 		m.input.Blur()
 		m.notice, m.noticeErr = "saving to "+path+"…", false
+		if m.cache != nil {
+			return m, saveCacheCmd(path, m.cache, m.received)
+		}
 		return m, saveCmd(path, slices.Concat(m.packets, m.pending), m.received)
 	case "esc":
 		m.mode, m.after = modeNormal, stay

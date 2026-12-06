@@ -81,7 +81,7 @@ func stripANSI(s string) string {
 func TestWayOutAlwaysShown(t *testing.T) {
 	back := func() tea.Model { return NewSetup(testDevices, nil, nil) }
 	for _, width := range []int{50, 80, 100, 120, 200} {
-		for _, keys := range [][]string{nil, {"s"}, {"s", "esc"}, {"enter"}, {"enter", "tab"}, {"o"}, {"t"}} {
+		for _, keys := range [][]string{nil, {"s"}, {"s", "esc"}, {"enter"}, {"enter", "tab"}, {"o"}, {"right"}, {"left"}} {
 			m, _ := stoppable(t, 3, back)
 			m = send(m, tea.WindowSizeMsg{Width: width, Height: 24})
 			for _, k := range keys {
@@ -272,10 +272,21 @@ func TestSetupBackKeepsChoices(t *testing.T) {
 	}
 }
 
-// key returns the key press message for s: "enter", "up", "tab" or " " for
-// those special keys, and a plain character key for anything else.
+// key returns the key press message for s: "enter", "up", "down", "left",
+// "right", "esc", "ctrl+u", "tab" or " " for those special keys, and a plain
+// character key for anything else.
 func key(s string) tea.KeyMsg {
 	switch s {
+	case "down":
+		return tea.KeyMsg{Type: tea.KeyDown}
+	case "left":
+		return tea.KeyMsg{Type: tea.KeyLeft}
+	case "right":
+		return tea.KeyMsg{Type: tea.KeyRight}
+	case "esc":
+		return tea.KeyMsg{Type: tea.KeyEsc}
+	case "ctrl+u":
+		return tea.KeyMsg{Type: tea.KeyCtrlU}
 	case "enter":
 		return tea.KeyMsg{Type: tea.KeyEnter}
 	case "up":

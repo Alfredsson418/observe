@@ -33,9 +33,9 @@ func TestMouseWheel(t *testing.T) {
 		t.Fatal("clicks and motion should do nothing")
 	}
 
-	m = send(m, key("o"), wheel(false))
-	if m.options.cursor != wheelLines {
-		t.Fatalf("wheel in the popup: row %d, want %d", m.options.cursor, wheelLines)
+	m = send(m, key("o"), key("tab"), wheel(false)) // the Display tab
+	if m.options.cursor != optHostnames+wheelLines {
+		t.Fatalf("wheel in the popup: row %d, want %d", m.options.cursor, optHostnames+wheelLines)
 	}
 
 	var s tea.Model = NewSetup(testDevices, nil, nil)

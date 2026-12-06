@@ -63,6 +63,36 @@ Setup screen:
 | `enter` | start capturing |
 | `q`, `esc` | quit (`ctrl+c` while editing the filter) |
 
+The right end of the title line shows the commit observe was built from
+(e.g. `100dbb4`, or `100dbb4-dirty` when built with uncommitted changes),
+so you can tell which version is running. Builds that don't record it, such
+as `go run`, leave it out, and narrow screens drop it to make room for the
+title.
+
+<h3 id="tabs">Tabs</h3>
+
+The title line has tabs: **Packets** (the packet list), **Processes**
+(traffic per program; only for captures that know processes, see
+[Processes](#processes)), **Conversations** (traffic per connection, see
+[Conversations](#conversations)) and **DNS** (names looked up, see
+[DNS](#dns)). The tab on screen is highlighted and in brackets. `←`/`→`
+switch tabs, wrapping around at the ends; `esc` goes back to Packets. On
+narrow screens the tab names are shortened (Pkts, Procs, Conns, DNS).
+
+The Processes, Conversations and DNS tabs share their keys: `↑`/`↓` (and the
+other movement keys of the packet list) select a row, `enter` sets the
+display filter to the selected row's traffic and goes back to Packets, and
+`q`, `b` and `s` work as in the packet list. Their totals cover every packet
+since the capture started or was cleared (`c`), and update as packets
+arrive.
+
+The display filter (`/`) applies to these tabs too: while one is set, they
+count only the packets that pass it, and the title line shows the filter on
+every tab. Setting a filter counts afresh from the packets observe still holds
+(the newest `max_packets`, see [Memory](#memory)), then adds each matching packet as it arrives; clearing
+it brings back the totals of every packet since the start. The capture filter
+applies everywhere, since packets it rejects are never captured.
+
 Packet view:
 
 | Key | Action |
@@ -73,8 +103,7 @@ Packet view:
 | `enter` | toggle the detail pane |
 | `/` | set the display filter (see below) |
 | `o` | open the analysis options popup (see below) |
-| `t` | show conversations: traffic per connection (see [Conversations](#conversations)) |
-| `p` | show traffic per process (live captures and files saved with processes; see [Processes](#processes)) |
+| `←`/`→` | switch tabs (see [Tabs](#tabs)) |
 | `x` | switch the detail pane between layers and hex dump |
 | `tab` | move focus between the list and the detail pane |
 | `space` | pause / resume (packets keep buffering while paused) |
@@ -110,9 +139,35 @@ as a packet comment (`process: curl (pid 7, sent)`), which Wireshark shows and
 `observe -r` reads back, so the Process column, process filters and the
 process view work on the file later. Name the file `.pcap` (or `.cap`) to write
 a classic pcap file instead, for older tools; it can't hold the processes.
-Saving never overwrites an existing file. Only the packets observe still holds
-are saved, which is at most the newest 20,000. When observe runs with `sudo`,
-the saved file is owned by root.
+Saving never overwrites an existing file. Without the disk cache, only the
+packets observe still holds in memory are saved (the newest `max_packets`);
+with it, every packet since the capture started or was cleared is saved (see
+[Memory](#memory)). When observe runs with `sudo`, the saved file is owned by
+root.
+
+<h3 id="memory">Memory and the disk cache</h3>
+
+observe keeps the newest 20,000 packets in memory by default; older ones are
+dropped from the list (the Processes, Conversations and DNS tabs still count
+them). Change the limit with `max_packets` in the settings file (1,000 to
+10,000,000) or the "Keep in memory" row in the options popup, where `←`/`→`
+step through 1,000, 5,000, 10,000, 20,000, 50,000 and so on up to 10,000,000.
+Lowering it drops the oldest packets at once. Each packet takes about its size
+plus 500 bytes, so a million full-size packets need some 2 GB.
+
+To keep every packet without holding them all in memory, turn on the disk
+cache (`disk_cache`, or "Write packets to a disk cache" in the popup). observe
+then also writes every packet it receives to a pcapng file in an `observe`
+folder in the system's temporary directory (with processes, as saved files
+have them), in the background so the screen never waits for the disk. Saving
+(`w`) then writes every packet since the capture started or was cleared, not
+only those in memory, and the status line shows `disk` with how many packets
+and bytes the cache holds. The cache is deleted when you quit, go back to
+setup, clear the list (`c`) or switch the cache off; if observe is killed, the
+system's temporary-file cleanup removes it. The cache grows with the capture,
+so watch the disk on long, busy captures. If the disk can't keep up or fills
+up, the cache stops and the status line says why; the packets in memory are
+unaffected.
 
 
 <h2>Colours</h2>
@@ -144,7 +199,10 @@ settings file.
 <h2>Analysis options</h2>
 
 Press `o` in the packet view to open the options popup. Changes take effect
-immediately in the list behind it.
+immediately in the list behind it. The popup has four tabs, **Filter**,
+**Display**, **Memory** and **Colours**; `tab` and `shift+tab` switch between
+them (the open one is in brackets), and `↑`/`↓` move within one. The items
+below are in tab order.
 
 - **Display filter:** the same filter as `/`. It is checked as you type and
   applied with `enter`; the popup stays open and says how many packets are
@@ -156,6 +214,10 @@ immediately in the list behind it.
   to right. `space` shows or hides a column and `←`/`→` moves it left or right.
   Besides the usual ones there are Captured length, TTL / hop limit, TCP flags
   and TCP problem. Process is only shown for captures that know processes.
+- **Memory:** "Keep in memory" sets how many packets observe holds (`←`/`→`
+  change it), and "Write packets to a disk cache" switches the disk cache on
+  or off (see [Memory](#memory)). The line under them says how many packets
+  are held and where the cache is.
 - **Colour rows by kind of traffic:** turns all row colours on or off.
 - **One checkbox per kind of traffic:** each is shown in its own colour. `a`
   switches them all on and `n` all off.
@@ -174,9 +236,9 @@ immediately in the list behind it.
   the kind-of-traffic colours; if several rules match a packet, the one higher
   in the list wins. The "Colour rows" switch turns them off too.
 
-Move with `↑`/`↓` or `tab`, toggle with `space`, and close with `esc` (or `o`
-when not typing in a field). On short terminals the popup scrolls. When you close
-the popup, changed column, colour and host-name settings are saved to the settings file (below); the
+Move with `↑`/`↓`, switch tabs with `tab`, toggle with `space`, and close
+with `esc` (or `o` when not typing in a field). On short terminals the popup scrolls. When you close
+the popup, changed column, memory, colour and host-name settings are saved to the settings file (below); the
 display filter is not saved.
 
 <h2>Settings file</h2>
@@ -197,6 +259,8 @@ the values that changed, so your comments and layout stay.
 
 | Setting | Meaning |
 | --- | --- |
+| `max_packets` | how many packets to keep in memory, from 1000 to 10000000 (default 20000); see [Memory](#memory) |
+| `disk_cache` | also write every packet to a cache file on disk, so saving writes them all (`true`/`false`, default `false`); see [Memory](#memory) |
 | `columns` | the packet list's columns, left to right: any of `no`, `time`, `source`, `destination`, `proto`, `process`, `length`, `captured` (bytes captured), `ttl` (TTL or hop limit), `flags` (TCP flags), `problem` (TCP problem) and `info` |
 | `hostnames` | show names learned from the traffic instead of IP addresses (`true`/`false`) |
 | `colours` | colour rows at all (`true`/`false`) |
@@ -238,8 +302,10 @@ filter uses them, each BPF part must be complete on its own: write
   kept, and changing or clearing the filter brings hidden packets back. It also
   applies to packets that arrive later. The expression is checked as you type;
   an empty filter shows everything. While a display filter is set, the title bar
-  shows it and the status line says how many packets are shown. The counters and
-  saving (`w`) still cover all packets, hidden ones included.
+  shows it and the status line says how many packets are shown. The
+  Processes, Conversations and DNS tabs follow it too (see [Tabs](#tabs)).
+  The status-line counters and saving (`w`) still cover all packets, hidden
+  ones included.
 <h2 id="processes">Processes</h2>
 
 In a live capture the list has a Process column: the program on this machine
@@ -260,18 +326,22 @@ socket about once a second and matches each packet's local port. That means:
   `apt install lsof` or the like. Without it, observe says so and runs
   without processes.
 
-Press `p` to see the traffic per program, busiest first: its process ids (or
+The Processes tab shows the traffic per program, busiest first: its process ids (or
 how many processes it ran, as browsers run many), packets, bytes sent and
 received, and the rate over the last 5 seconds. Packets without a process are
-counted on a row of their own. The totals cover every packet since the
-capture started or was cleared (`c`), whatever the display filter shows.
+counted on a row of their own.
+The Last minute column graphs each program's traffic over the last 60
+seconds, 3 seconds a bar, scaled to that program's busiest bar, so it shows
+when a program is busy rather than how busy compared with others; the Rate
+column says that. In a live capture the graph keeps moving while no packets
+come, so a quiet program's graph empties and its rate falls to zero.
+
 `enter` sets the display filter to the highlighted program's packets and goes
-back to the list; `p` or `esc` goes back without changing it. Process colour
-rules colour these rows too.
+back to the list. Process colour rules colour these rows too.
 
 <h2 id="conversations">Conversations</h2>
 
-Press `t` to see every TCP and UDP connection, busiest first:
+The Conversations tab shows every TCP and UDP connection, busiest first:
 
 | Column | Meaning |
 | --- | --- |
@@ -279,15 +349,48 @@ Press `t` to see every TCP and UDP connection, busiest first:
 | Proto, Process | as in the packet list (Process only for captures that know processes) |
 | Packets, A → B, B → A | packets in all, and bytes each way |
 | Duration | from the first packet to the last |
+| Handshake | from A's SYN to A's ACK of B's SYN,ACK: one round trip, plus how long B took to accept |
+| RTT | the average round-trip time: how long the ACKs for data took to come back |
 | State | TCP only: `open`, `no answer` (a SYN nobody answered), `closing` (one side sent FIN), `closed` (both did) or `reset` |
 | Problems | packets with a [TCP problem](#tcp-problems) |
 
+Handshake and RTT are timed where observe captures, so they measure the whole
+round trip only for connections this machine makes or answers. ACKs for data
+that was sent again aren't timed, since they can't say which copy they
+answer. The details pane (`enter` in the packet list) shows each ACK's round
+trip.
+
+On narrow screens the less telling columns (Duration, Packets, Proto) make
+way first; the same goes for the other views.
+
 Connections with problems are coloured like problem packets, and reset ones
 like resets. `enter` sets the display filter to the highlighted connection's
-packets and goes back to the list; `t` or `esc` goes back without changing
-it, and `p` switches to the process view. Like the process view, the totals
-cover every packet since the capture started or was cleared (`c`). observe
-keeps the 10,000 most recently active connections.
+packets and goes back to the list. observe keeps the 10,000 most recently active connections.
+
+<h2 id="dns">DNS</h2>
+
+The DNS tab shows the names looked up with DNS, one row per name and record
+type, most recent first:
+
+| Column | Meaning |
+| --- | --- |
+| Name, Type | what was asked, e.g. `example.org` and `A` (IPv4) or `AAAA` (IPv6) |
+| Addresses | the addresses of the latest answer, or `→ alias` when it only gave a CNAME |
+| Result | `ok`, `no data` (the name exists, but has no such records), `no answer` (no response seen), or the error, e.g. `NXDOMAIN` (no such name) or `SERVFAIL` |
+| Answer time, Average | how long the latest answer took after its query, and the average of all |
+| Queries | how often it was asked |
+| Conns | connections in the [conversations view](#conversations) to one of the addresses |
+| Process, Server | the program that asked (when known) and the DNS server it asked |
+
+Failed lookups are coloured like ICMP errors. A query asked again with the
+same id is timed from its first copy, which is what the program waited.
+Packet Info shows the time too, e.g. `Response 0x1a2b A example.org A
+93.184.216.34 (12.3 ms)`. mDNS (port 5353) is left out: it announces names
+rather than answering questions.
+
+`enter` sets the display filter to the traffic to and from the highlighted
+name's addresses (up to 8) and goes back to the list. Lookups sent over DNS
+over HTTPS or TLS are encrypted, so they don't appear here.
 
 <h2 id="tcp-problems">TCP problems</h2>
 

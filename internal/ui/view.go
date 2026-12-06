@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
@@ -38,32 +39,6 @@ func (m *Model) refreshDetail(force bool) {
 		m.detail.SetContent(p.Details())
 	}
 	m.detail.GotoTop()
-}
-
-// tableList returns the list for a view of totals (processes,
-// conversations) that replaces the packet list: the packet list's colours
-// and rules, columns cols, rows rows with row cursor selected, and prev's
-// scroll position, sized to fill the screen between the title and the
-// status line.
-func (m *Model) tableList(prev packetList, cols []column, rows []row, cursor int) packetList {
-	l := m.list
-	l.cols, l.rows, l.focused = cols, nil, true
-	l.cursor, l.offset = prev.cursor, prev.offset
-	l.SetHeight(max(m.height-3, 3))
-	l.SetRows(rows)
-	l.SetCursor(cursor)
-	return l
-}
-
-// refreshTables rebuilds the view of totals on screen, if one is (see
-// refreshProcesses and refreshConversations). It returns nothing.
-func (m *Model) refreshTables() {
-	switch m.mode {
-	case modeProcesses:
-		m.refreshProcesses()
-	case modeConversations:
-		m.refreshConversations()
-	}
 }
 
 // layout sizes the table and detail pane to the terminal. Three lines are
@@ -99,31 +74,30 @@ func (m Model) View() string {
 	if m.src.IsFile() {
 		source = "file " + filepath.Base(m.src.Name())
 	}
-	// The display filter goes first: it hides rows, so it must never be the
-	// part that gets cut off on a narrow screen.
-	title := titleStyle.Render("observe") + " "
-	switch m.mode {
-	case modeProcesses:
-		title += live.Render("processes") + dim.Render(" · ")
-	case modeConversations:
-		title += live.Render("conversations") + dim.Render(" · ")
+	// The tabs, short when the screen is narrow, then the display filter: it
+	// hides rows, so it must never be the part that gets cut off.
+	title := titleStyle.Render("observe") + " " + m.tabBar(false) + " "
+	if lipgloss.Width(title) > m.width/2 {
+		title = titleStyle.Render("observe") + " " + m.tabBar(true) + " "
 	}
 	if m.filter != nil {
 		title += warn.Render("display filter "+m.filter.String()) + dim.Render(" · ")
 	}
 	title += dim.Render(fmt.Sprintf("%s · capture filter %s", source, filter))
-	b.WriteString(lipgloss.NewStyle().MaxWidth(m.width).Render(title) + "\n")
+	b.WriteString(titleLine(title, buildCommit(), m.width) + "\n")
 
 	switch m.mode {
 	case modeProcesses:
 		b.WriteString(m.procList.View() + "\n")
 	case modeConversations:
 		b.WriteString(m.convList.View() + "\n")
+	case modeNames:
+		b.WriteString(m.nameList.View() + "\n")
 	default:
 		b.WriteString(m.list.View() + "\n")
 	}
 
-	if m.showDetail && m.mode != modeProcesses && m.mode != modeConversations {
+	if m.showDetail && m.mode != modeProcesses && m.mode != modeConversations && m.mode != modeNames {
 		style := boxStyle
 		if m.focusDetail {
 			style = boxFocus
@@ -151,7 +125,7 @@ func (m Model) bottomLine() string {
 	case m.mode == modeSave:
 		label := "Save as "
 		if m.filter != nil {
-			label = fmt.Sprintf("Save all %d packets, hidden ones too, as ", len(m.packets)+len(m.pending))
+			label = fmt.Sprintf("Save all %d packets, hidden ones too, as ", m.saveCount())
 		}
 		line = live.Render(label) + m.input.View() + dim.Render("  enter save · esc cancel")
 	case m.mode == modeOptions:
@@ -176,6 +150,8 @@ func (m Model) bottomLine() string {
 		line = dim.Render(m.processesHelp())
 	case m.mode == modeConversations:
 		line = dim.Render(m.conversationsHelp())
+	case m.mode == modeNames:
+		line = dim.Render(m.namesHelp())
 	default:
 		line = dim.Render(m.helpLine())
 	}
@@ -217,6 +193,9 @@ func (m Model) statusLine() string {
 	stats := fmt.Sprintf("packets %d · %s · TCP %d · UDP %d · ICMP %d · ARP %d · other %d",
 		m.total, humanBytes(m.bytes),
 		m.counts["TCP"], m.counts["UDP"], m.counts["ICMP"], m.counts["ARP"], m.counts["Other"])
+	if c := m.cacheStatus(); c != "" {
+		stats += dim.Render(" · ") + c
+	}
 	return lipgloss.NewStyle().MaxWidth(m.width).Render(state + "  " + shown + stats)
 }
 
@@ -249,10 +228,7 @@ func (m Model) helpLine() string {
 		items = append(items, helpItem{"s stop", 1})
 	}
 	items = append(items, helpItem{"w save", 1})
-	items = append(items, helpItem{"t conversations", 2})
-	if m.src.HasProcesses() {
-		items = append(items, helpItem{"p processes", 2})
-	}
+	items = append(items, helpItem{"←/→ tabs", 2})
 	items = append(items, helpItem{"o options", 2}, helpItem{"/ filter", 2},
 		helpItem{"enter details", 2}, helpItem{"↑/↓ select", 3})
 	if running {
@@ -291,6 +267,15 @@ func fitHelp(items []helpItem, width int) string {
 		items = slices.Delete(items, drop, drop+1)
 	}
 	return join()
+}
+
+// thousands formats n with commas between thousands, e.g. "1,000,000".
+func thousands(n int) string {
+	s := strconv.Itoa(n)
+	for i := len(s) - 3; i > 0 && s[i-1] != '-'; i -= 3 {
+		s = s[:i] + "," + s[i:]
+	}
+	return s
 }
 
 // humanBytes formats a count of n bytes in binary units, such as "512 B" or

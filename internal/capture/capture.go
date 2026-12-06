@@ -23,20 +23,22 @@ type Packet struct {
 	Length     int // length on the wire
 	Src        string
 	Dst        string
-	Proto      string // most specific protocol name, e.g. "DNS" or "SSH"
-	Transport  string // "TCP", "UDP", or "" for neither
-	SrcPort    uint16 // TCP/UDP source port; 0 for other packets
-	DstPort    uint16 // TCP/UDP destination port; 0 for other packets
-	Process    string // name of the local process that sent or receives it; "" if unknown
-	PID        int    // that process's id; 0 if unknown
-	Sent       bool   // true if Process sent the packet, false if it receives it
-	SrcHost    string // name learned for the source address (DNS, TLS); "" if none
-	DstHost    string // name learned for the destination address; "" if none
-	ServerName string // server name a TLS Client Hello asks for; "" otherwise
-	TTL        uint8  // IPv4 TTL or IPv6 hop limit; 0 if not IP
-	Flags      string // TCP flags, e.g. "SYN,ACK"; "" if not TCP
-	Problem    string // TCP problem found, e.g. "Retransmission" (see tcpcheck.go); "" if none
-	Class      Class  // what kind of traffic this is, for colouring
+	Proto      string        // most specific protocol name, e.g. "DNS" or "SSH"
+	Transport  string        // "TCP", "UDP", or "" for neither
+	SrcPort    uint16        // TCP/UDP source port; 0 for other packets
+	DstPort    uint16        // TCP/UDP destination port; 0 for other packets
+	Process    string        // name of the local process that sent or receives it; "" if unknown
+	PID        int           // that process's id; 0 if unknown
+	Sent       bool          // true if Process sent the packet, false if it receives it
+	SrcHost    string        // name learned for the source address (DNS, TLS); "" if none
+	DstHost    string        // name learned for the destination address; "" if none
+	ServerName string        // server name a TLS Client Hello asks for; "" otherwise
+	TTL        uint8         // IPv4 TTL or IPv6 hop limit; 0 if not IP
+	Flags      string        // TCP flags, e.g. "SYN,ACK"; "" if not TCP
+	Problem    string        // TCP problem found, e.g. "Retransmission" (see tcpcheck.go); "" if none
+	RTT        time.Duration // TCP: time since the data this packet acknowledges was seen; 0 if none
+	DNS        *DNSInfo      // DNS: what it asks and answers; nil for other packets
+	Class      Class         // what kind of traffic this is, for colouring
 	Info       string
 	Data       []byte // captured bytes (may be shorter than Length)
 	LinkType   layers.LinkType
@@ -67,6 +69,7 @@ type Source struct {
 	keep   *DisplayFilter   // the part of the filter the kernel can't apply; nil keeps all
 	hosts  *hostTable       // names learned from the traffic, for SrcHost and DstHost
 	tcp    *tcpTracker      // follows TCP connections to find problems
+	dns    *dnsTracker      // matches DNS answers to queries to time them
 	stored map[int]procInfo // a file's packet processes, by packet number from 0; nil if none
 
 	handle *pcap.Handle
@@ -106,7 +109,7 @@ func OpenFile(path, filter string, opt Options) (*Source, error) {
 	}
 	// A damaged comment section only costs the processes, not the file.
 	stored, _ := readProcesses(path)
-	s := &Source{name: path, filter: filter, file: true, names: opt.Names, procs: opt.Processes, stored: stored, hosts: newHostTable(), tcp: newTCPTracker(), handle: h, link: h.LinkType(), done: make(chan struct{})}
+	s := &Source{name: path, filter: filter, file: true, names: opt.Names, procs: opt.Processes, stored: stored, hosts: newHostTable(), tcp: newTCPTracker(), dns: newDNSTracker(), handle: h, link: h.LinkType(), done: make(chan struct{})}
 	if err := s.setFilter(filter); err != nil {
 		h.Close()
 		return nil, err
@@ -137,7 +140,7 @@ func Open(iface, filter string, opt Options) (*Source, error) {
 		}
 		return nil, errors.New(msg)
 	}
-	s := &Source{name: iface, filter: filter, names: opt.Names, procs: opt.Processes, hosts: newHostTable(), tcp: newTCPTracker(), handle: h, link: h.LinkType(), done: make(chan struct{})}
+	s := &Source{name: iface, filter: filter, names: opt.Names, procs: opt.Processes, hosts: newHostTable(), tcp: newTCPTracker(), dns: newDNSTracker(), handle: h, link: h.LinkType(), done: make(chan struct{})}
 	if err := s.setFilter(filter); err != nil {
 		h.Close()
 		return nil, err
@@ -224,6 +227,7 @@ func (s *Source) Run(out chan<- Packet) {
 		read++
 		s.hosts.observe(&p, pkt) // also from packets the filter drops
 		s.tcp.check(&p, pkt)     // likewise, to follow whole connections
+		s.dns.check(&p)          // and to see every query
 		if !s.keep.Match(p) {
 			continue
 		}

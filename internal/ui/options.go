@@ -15,7 +15,8 @@ import (
 )
 
 // Rows of the options popup, top to bottom: the filter field, the host
-// names switch, one row per column of the packet list, the colours switch,
+// names switch, one row per column of the packet list, the memory limit,
+// the disk cache switch, the colours switch,
 // one toggle per entry in classInfo, one row per colour rule, and finally
 // the row for adding a rule. Rows after the classes move as rules are
 // added, so use firstRuleRow and addRuleRow for them.
@@ -23,9 +24,50 @@ const (
 	optFilter      = iota                        // display filter field
 	optHostnames                                 // host names instead of addresses on/off
 	optFirstColumn                               // first column row; there are numColumns
-	optColours     = optFirstColumn + numColumns // colour rows on/off
+	optMaxPackets  = optFirstColumn + numColumns // packets kept in memory (←/→)
+	optDiskCache   = optMaxPackets + 1           // disk cache on/off
+	optColours     = optDiskCache + 1            // colour rows on/off
 	optFirstClass  = optColours + 1              // first class toggle
 )
+
+// Tabs of the options popup, left to right. Each holds a run of rows: see
+// optionTab and tabRows.
+const (
+	optTabFilter  = iota // the display filter
+	optTabDisplay        // host names and columns
+	optTabMemory         // the memory limit and disk cache
+	optTabColours        // colour switches and colour rules
+	numOptTabs
+)
+
+// optTabNames are the popup tabs' names, by tab.
+var optTabNames = [numOptTabs]string{"Filter", "Display", "Memory", "Colours"}
+
+// optionTab returns the popup tab that row is on.
+func optionTab(row int) int {
+	switch {
+	case row == optFilter:
+		return optTabFilter
+	case row < optMaxPackets:
+		return optTabDisplay
+	case row < optColours:
+		return optTabMemory
+	}
+	return optTabColours
+}
+
+// tabRows returns the first and last rows of popup tab tab.
+func (m Model) tabRows(tab int) (first, last int) {
+	switch tab {
+	case optTabFilter:
+		return optFilter, optFilter
+	case optTabDisplay:
+		return optHostnames, optFirstColumn + numColumns - 1
+	case optTabMemory:
+		return optMaxPackets, optDiskCache
+	}
+	return optColours, m.addRuleRow()
+}
 
 // optionsState is the options popup's own state; the settings it changes
 // live in the Model (filter) and its packetList (colours and colour rules).
@@ -37,6 +79,8 @@ type optionsState struct {
 	ruleField  textinput.Model // the port, protocol or process being added
 	ruleErr    string          // why the last rule couldn't be added
 	ruleStatus string          // result of the last colour rule change
+	memErr     string          // why the disk cache couldn't start
+	memStatus  string          // result of the last memory change
 }
 
 // newOptionsState returns the popup state with empty text fields.
@@ -75,6 +119,7 @@ func (m Model) openOptions() (tea.Model, tea.Cmd) {
 	m.mode = modeOptions
 	m.options.err, m.options.status = "", ""
 	m.options.ruleErr, m.options.ruleStatus = "", ""
+	m.options.memErr, m.options.memStatus = "", ""
 	m.options.field.SetValue(m.filter.String())
 	m.options.field.CursorEnd()
 	m.options.ruleField.SetValue("")
@@ -83,8 +128,8 @@ func (m Model) openOptions() (tea.Model, tea.Cmd) {
 }
 
 // handleOptionsKey applies key press msg to the options popup. Wherever the
-// highlight is: esc closes the popup, and up/down or tab/shift+tab move
-// between rows. On the filter row, enter applies the typed filter (if it
+// highlight is: esc closes the popup, tab and shift+tab switch tabs, and
+// up/down move between the tab's rows. On the filter row, enter applies the typed filter (if it
 // compiles) and other keys edit it, checked as you type. The add-rule row
 // is handled by handleAddRuleKey. On the other rows: space, enter or x
 // toggles the row; on a column, ←/→ (or h/l) moves it left or right; on a
@@ -97,9 +142,13 @@ func (m Model) handleOptionsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "esc":
 		return m.closeOptions()
-	case "up", "shift+tab":
+	case "tab":
+		return m.switchOptionTab(1)
+	case "shift+tab":
+		return m.switchOptionTab(-1)
+	case "up":
 		return m.moveOption(-1)
-	case "down", "tab":
+	case "down":
 		return m.moveOption(1)
 	}
 
@@ -126,9 +175,11 @@ func (m Model) handleOptionsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "j":
 		return m.moveOption(1)
 	case "g", "home":
-		return m.moveOption(-m.options.cursor)
+		first, _ := m.tabRows(optionTab(m.options.cursor))
+		return m.moveOption(first - m.options.cursor)
 	case "G", "end":
-		return m.moveOption(m.addRuleRow() - m.options.cursor)
+		_, last := m.tabRows(optionTab(m.options.cursor))
+		return m.moveOption(last - m.options.cursor)
 	case "o":
 		return m.closeOptions()
 	case " ", "enter", "x":
@@ -144,9 +195,13 @@ func (m Model) handleOptionsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if k := msg.String(); k == "left" || k == "h" {
 			delta = -1
 		}
-		if i, ok := isColumnRow(m.options.cursor); ok {
+		switch i, ok := isColumnRow(m.options.cursor); {
+		case ok:
 			m.moveColumn(i, delta)
-		} else {
+		case m.options.cursor == optMaxPackets:
+			m.stepMaxPackets(delta)
+			m.options.memErr, m.options.memStatus = "", fmt.Sprintf("holding %d packets", len(m.packets))
+		default:
 			m.cycleRuleColour(delta)
 		}
 	case "d", "delete", "backspace":
@@ -159,7 +214,7 @@ func (m Model) handleOptionsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 // rule for the typed port, process or protocol, and other keys, spaces
 // included (process names can have them), edit the text. Letters are text
 // here, so only the arrow keys, tab and esc (handled by handleOptionsKey)
-// move or close. It returns the next model and command.
+// move, switch tabs or close. It returns the next model and command.
 func (m Model) handleAddRuleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if msg.String() == "enter" {
 		m.addRule()
@@ -183,9 +238,19 @@ func (m Model) closeOptions() (tea.Model, tea.Cmd) {
 }
 
 // moveOption moves the popup's highlight by delta rows, stopping at the
-// ends. It returns the model and command from focusOptionRow.
+// ends of its tab. It returns the model and command from focusOptionRow.
 func (m Model) moveOption(delta int) (tea.Model, tea.Cmd) {
-	m.options.cursor = max(min(m.options.cursor+delta, m.addRuleRow()), 0)
+	first, last := m.tabRows(optionTab(m.options.cursor))
+	m.options.cursor = clamp(m.options.cursor+delta, first, last)
+	return m.focusOptionRow()
+}
+
+// switchOptionTab shows the popup tab delta tabs along (−1 left, 1 right),
+// wrapping around, with its first row highlighted. It returns the model and
+// command from focusOptionRow.
+func (m Model) switchOptionTab(delta int) (tea.Model, tea.Cmd) {
+	tab := (optionTab(m.options.cursor) + delta + numOptTabs) % numOptTabs
+	m.options.cursor, _ = m.tabRows(tab)
 	return m.focusOptionRow()
 }
 
@@ -214,6 +279,8 @@ func (m *Model) toggleOption(row int) {
 		return
 	}
 	switch {
+	case row == optDiskCache:
+		m.setDiskCache(!m.diskCache)
 	case row == optHostnames:
 		m.hostnames = !m.hostnames
 		m.rebuildRows()
@@ -321,14 +388,61 @@ func (m *Model) applyOptionsFilter() {
 	}
 }
 
-// optionsView returns the popup as a bordered box: the title, then the
-// filter field with its error or result, the colours switch, one checkbox
-// per class (each name in its own colour, dimmed when off), the colour
-// rules (each in its colour) and the add-rule row with its error or result, and
-// finally the key help for the highlighted row. When the box would be
-// taller than the screen, the middle part scrolls to keep the highlighted
-// row in view, with markers where rows are hidden.
+// optionsView returns the popup as a bordered box: the title, the tab bar,
+// the rows of the highlighted row's tab, and the key help for that row.
+// The box is as wide as its widest tab, so it keeps its size when the tab
+// changes. When it would be taller than the screen, the rows scroll to keep
+// the highlighted one in view, with markers where rows are hidden.
 func (m Model) optionsView() string {
+	tab := optionTab(m.options.cursor)
+	body, cursorLine := m.optionsBody(tab)
+
+	width := 0
+	for t := range numOptTabs {
+		lines, _ := m.optionsBody(t)
+		for _, l := range lines {
+			width = max(width, lipgloss.Width(l))
+		}
+		first, last := m.tabRows(t)
+		for _, row := range []int{first, last} {
+			width = max(width, lipgloss.Width(m.optionsHelpFor(row)))
+		}
+	}
+
+	var bar strings.Builder
+	for t, name := range optTabNames {
+		if t == tab {
+			bar.WriteString(tabActive.Render("[" + name + "]"))
+		} else {
+			bar.WriteString(tabIdle.Render(name))
+		}
+	}
+	bar.WriteString(dim.Render("  tab next"))
+	header := []string{popupTitle.Render("Analysis options"), "", bar.String(), ""}
+	footer := []string{"", dim.Render(m.optionsHelp())}
+	if m.height > 0 {
+		// Leave the screen's first and last line uncovered (the box is
+		// centred, so it must be at most height-2 tall): the bottom line says
+		// how to close the popup. The border takes 2 more lines. Keep at
+		// least 3 body rows even on tiny screens.
+		room := max(m.height-2-2-len(header)-len(footer), 3)
+		body = scrollLines(body, cursorLine, room)
+	}
+	box := popupBox
+	if m.width == 0 || width+4 <= m.width { // padding and border: 2 cells each
+		box = box.Width(width + 2)
+	}
+	return box.Render(strings.Join(slices.Concat(header, body, footer), "\n"))
+}
+
+// optionsBody returns the lines of popup tab tab and the line the
+// highlighted row is on (0 if it isn't on this tab): the filter field with
+// its error or result; the host names switch and one checkbox per column;
+// the memory limit and disk cache switch with a note on them; or the
+// colours switch, one checkbox per class (each name in its own colour,
+// dimmed when off), the colour rules (each in its colour) and the add-rule
+// row with its error or result.
+func (m Model) optionsBody(tab int) ([]string, int) {
 	var body []string
 	cursorLine := 0
 	add := func(row int, text string) {
@@ -355,80 +469,81 @@ func (m Model) optionsView() string {
 		return "[ ] "
 	}
 
-	body = append(body, popupHeader.Render("Display filter")+dim.Render("  hides rows, keeps packets"))
-	add(optFilter, m.options.field.View())
-	idle := ""
-	if m.options.cursor == optFilter {
-		idle = "enter to apply"
-	}
-	note(m.options.err, m.options.status, idle)
+	switch tab {
+	case optTabFilter:
+		body = append(body, popupHeader.Render("Display filter")+dim.Render("  hides rows, keeps packets; the tabs follow it"))
+		add(optFilter, m.options.field.View())
+		note(m.options.err, m.options.status, "enter to apply")
 
-	body = append(body, "", popupHeader.Render("Display"))
-	add(optHostnames, check(m.hostnames)+"Show host names"+dim.Render("  from DNS and TLS, instead of addresses"))
-	body = append(body, "  Columns"+dim.Render("  left to right"))
-	for i, c := range m.columns {
-		info := columnInfo[c.col]
-		text := "  " + check(c.on) + info.name
-		if info.id == "process" && !m.src.HasProcesses() {
-			text += dim.Render("  (not in this capture)")
+	case optTabDisplay:
+		add(optHostnames, check(m.hostnames)+"Show host names"+dim.Render("  from DNS and TLS, instead of addresses"))
+		body = append(body, "", popupHeader.Render("Columns")+dim.Render("  left to right"))
+		for i, c := range m.columns {
+			info := columnInfo[c.col]
+			text := check(c.on) + info.name
+			if info.id == "process" && !m.src.HasProcesses() {
+				text += dim.Render("  (not in this capture)")
+			}
+			add(optFirstColumn+i, text)
 		}
-		add(optFirstColumn+i, text)
-	}
 
-	body = append(body, "", popupHeader.Render("Colours"))
-	add(optColours, check(!m.list.plain)+"Colour rows")
-	for i, c := range classInfo {
-		name := dim.Render(c.name)
-		if style, ok := m.list.classStyle(c.class); ok {
-			name = style.Render(c.name)
+	case optTabMemory:
+		add(optMaxPackets, fmt.Sprintf("Keep in memory: %s packets", thousands(m.maxPackets))+dim.Render("  ←/→ change; older ones are dropped"))
+		add(optDiskCache, check(m.diskCache)+"Write packets to a disk cache"+dim.Render("  keeps them all; w saves them all"))
+		idle := fmt.Sprintf("holding %d packets", len(m.packets))
+		if m.cache != nil {
+			idle += " · cache " + m.cache.Path()
 		}
-		add(optFirstClass+i, "  "+check(!m.list.off[c.class])+name)
-	}
+		note(m.options.memErr, m.options.memStatus, idle)
 
-	body = append(body, "", popupHeader.Render("Port, process & protocol colours")+dim.Render("  beat the colours above"))
-	for i, r := range m.list.rules {
-		swatch := m.list.palette[r.colour].name
-		if !m.list.plain {
-			swatch = m.list.palette[r.colour].style.Render(swatch)
+	case optTabColours:
+		add(optColours, check(!m.list.plain)+"Colour rows")
+		for i, c := range classInfo {
+			name := dim.Render(c.name)
+			if style, ok := m.list.classStyle(c.class); ok {
+				name = style.Render(c.name)
+			}
+			add(optFirstClass+i, "  "+check(!m.list.off[c.class])+name)
 		}
-		add(firstRuleRow()+i, fmt.Sprintf("  %-22s %s", r, swatch))
+		body = append(body, "", popupHeader.Render("Port, process & protocol colours")+dim.Render("  beat the colours above"))
+		for i, r := range m.list.rules {
+			swatch := m.list.palette[r.colour].name
+			if !m.list.plain {
+				swatch = m.list.palette[r.colour].style.Render(swatch)
+			}
+			add(firstRuleRow()+i, fmt.Sprintf("  %-22s %s", r, swatch))
+		}
+		add(m.addRuleRow(), "  + add  "+m.options.ruleField.View())
+		idle := ""
+		if m.options.cursor == m.addRuleRow() {
+			idle = "8080 · chrome (part of a process name) · proto:SSH"
+		}
+		note(m.options.ruleErr, m.options.ruleStatus, idle)
 	}
-	add(m.addRuleRow(), "  + add  "+m.options.ruleField.View())
-	idle = ""
-	if m.options.cursor == m.addRuleRow() {
-		idle = "8080 · chrome (part of a process name) · proto:SSH"
-	}
-	note(m.options.ruleErr, m.options.ruleStatus, idle)
-
-	header := []string{popupTitle.Render("Analysis options"), ""}
-	footer := []string{"", dim.Render(m.optionsHelp())}
-	if m.height > 0 {
-		// Leave the screen's first and last line uncovered (the box is
-		// centred, so it must be at most height-2 tall): the bottom line says
-		// how to close the popup. The border takes 2 more lines. Keep at
-		// least 3 body rows even on tiny screens.
-		room := max(m.height-2-2-len(header)-len(footer), 3)
-		body = scrollLines(body, cursorLine, room)
-	}
-	return popupBox.Render(strings.Join(slices.Concat(header, body, footer), "\n"))
+	return body, cursorLine
 }
 
 // optionsHelp returns the key help for the highlighted popup row, unstyled.
-func (m Model) optionsHelp() string {
-	_, isColumn := isColumnRow(m.options.cursor)
-	switch _, isRule := m.ruleAt(m.options.cursor); {
+func (m Model) optionsHelp() string { return m.optionsHelpFor(m.options.cursor) }
+
+// optionsHelpFor returns the key help for popup row, unstyled.
+func (m Model) optionsHelpFor(row int) string {
+	_, isColumn := isColumnRow(row)
+	switch _, isRule := m.ruleAt(row); {
 	case isColumn:
-		return "space show/hide · ←/→ move left/right · ↑/↓ move · esc close"
-	case m.options.cursor == optHostnames:
-		return "↑/↓ move · space toggle · esc close"
-	case m.options.cursor == optFilter:
-		return "type a filter · enter apply · ↑/↓ move · esc close"
-	case m.options.cursor == m.addRuleRow():
-		return "type a port, process or proto:NAME · enter add · ↑/↓ move · esc close"
+		return "space show/hide · ←/→ move left/right · ↑/↓ move · tab next tab · esc close"
+	case row == optHostnames, row == optDiskCache:
+		return "space toggle · ↑/↓ move · tab next tab · esc close"
+	case row == optMaxPackets:
+		return "←/→ fewer/more · ↑/↓ move · tab next tab · esc close"
+	case row == optFilter:
+		return "type a filter · enter apply · tab next tab · esc close"
+	case row == m.addRuleRow():
+		return "type a port, process or proto:NAME · enter add · tab next tab · esc close"
 	case isRule:
-		return "←/→ colour · d remove · ↑/↓ move · esc close"
+		return "←/→ colour · d remove · ↑/↓ move · tab next tab · esc close"
 	}
-	return "↑/↓ move · space toggle · a all · n none · esc close"
+	return "space toggle · a all · n none · ↑/↓ move · tab next tab · esc close"
 }
 
 // scrollLines returns at most room of lines, a window chosen to keep line

@@ -36,6 +36,15 @@ type convStat struct {
 	class            capture.Class // the kind of traffic, for colouring
 	syn, aFin, bFin  bool          // a SYN was seen; each side's FIN
 	reset            bool
+
+	// Timing: when a sent its SYN and whether b answered it, the time from
+	// that SYN to a's ACK of the answer (0 until seen), and the round-trip
+	// times measured from ACKs (see capture.Packet.RTT), summed and counted.
+	synAt     time.Time
+	synAcked  bool
+	handshake time.Duration
+	rttSum    time.Duration
+	rtts      int
 }
 
 // convKey returns the key of p's connection, the same both ways, and false
@@ -55,21 +64,21 @@ func convKey(p capture.Packet) (string, bool) {
 // new connection (and forgetting the least recently active one beyond
 // maxConversations) when needed. Packets that aren't TCP or UDP are not
 // counted. It returns nothing.
-func (m *Model) countConversation(p capture.Packet) {
+func (t *totals) countConversation(p capture.Packet) {
 	k, ok := convKey(p)
 	if !ok {
 		return
 	}
-	s := m.convs[k]
+	s := t.convs[k]
 	if s == nil {
-		if len(m.convs) >= maxConversations {
-			m.forgetOldestConversation()
+		if len(t.convs) >= maxConversations {
+			t.forgetOldestConversation()
 		}
 		s = &convStat{key: k, transport: p.Transport, a: p.Src, b: p.Dst, aPort: p.SrcPort, bPort: p.DstPort, first: p.Time}
 		if p.Flags == "SYN,ACK" { // the answer: the other side started it
 			s.a, s.b, s.aPort, s.bPort = p.Dst, p.Src, p.DstPort, p.SrcPort
 		}
-		m.convs[k] = s
+		t.convs[k] = s
 	}
 	fromA := p.Src == s.a
 	s.packets++
@@ -87,6 +96,18 @@ func (m *Model) countConversation(p capture.Packet) {
 	s.process = cmp.Or(p.Process, s.process)
 	flags := strings.Split(p.Flags, ",")
 	s.syn = s.syn || slices.Contains(flags, "SYN")
+	switch {
+	case p.Flags == "SYN" && fromA:
+		s.synAt, s.synAcked, s.handshake = p.Time, false, 0
+	case p.Flags == "SYN,ACK" && !fromA:
+		s.synAcked = true
+	case fromA && s.synAcked && s.handshake == 0 && !s.synAt.IsZero() && slices.Contains(flags, "ACK"):
+		s.handshake = max(p.Time.Sub(s.synAt), time.Microsecond)
+	}
+	if p.RTT > 0 {
+		s.rttSum += p.RTT
+		s.rtts++
+	}
 	s.reset = s.reset || slices.Contains(flags, "RST")
 	if slices.Contains(flags, "FIN") {
 		if fromA {
@@ -108,14 +129,14 @@ func (m *Model) countConversation(p capture.Packet) {
 
 // forgetOldestConversation drops the connection whose last packet is
 // oldest. It returns nothing.
-func (m *Model) forgetOldestConversation() {
+func (t *totals) forgetOldestConversation() {
 	oldest := ""
-	for k, s := range m.convs {
-		if oldest == "" || s.last.Before(m.convs[oldest].last) {
+	for k, s := range t.convs {
+		if oldest == "" || s.last.Before(t.convs[oldest].last) {
 			oldest = k
 		}
 	}
-	delete(m.convs, oldest)
+	delete(t.convs, oldest)
 }
 
 // state describes where connection s is: for TCP "reset", "closed" (both
@@ -149,23 +170,35 @@ func (s *convStat) rowClass() capture.Class {
 	return s.class
 }
 
-// convColumns returns the conversations view's columns for a terminal
-// width cells wide, with a Process column if processes is true: the two
-// ends share what the fixed-width columns leave, at least 16 cells each.
-func convColumns(width int, processes bool) []column {
-	const proto, packets, size, dur, state, problems = 10, 8, 10, 9, 9, 8
-	fixed, ncols, process := proto+packets+2*size+dur+state+problems, 9, 0
+// convColumns lists the conversations view's columns, Process only if
+// processes is true: the two ends share what the others leave, and the
+// less telling columns make way on narrow screens.
+func convColumns(processes bool) []tableColumn {
+	cols := []tableColumn{{"A (started it)", 0, 0}, {"B", 0, 0}, {"Proto", 10, 2}}
 	if processes {
-		process = clamp(width/8, 10, 20)
-		fixed, ncols = fixed+process, ncols+1
+		cols = append(cols, tableColumn{"Process", 14, 3})
 	}
-	end := max((width-fixed-2*ncols)/2, 16)
-	cols := []column{{"A (started it)", end}, {"B", end}, {"Proto", proto}}
-	if processes {
-		cols = append(cols, column{"Process", process})
+	return append(cols, tableColumn{"Packets", 8, 3}, tableColumn{"A → B", 10, 1}, tableColumn{"B → A", 10, 1},
+		tableColumn{"Duration", 9, 4}, tableColumn{"Handshake", 9, 2}, tableColumn{"RTT", 9, 1},
+		tableColumn{"State", 9, 0}, tableColumn{"Problems", 8, 1})
+}
+
+// avgRTT returns the average round-trip time measured for s, or 0 if none
+// was.
+func (s *convStat) avgRTT() time.Duration {
+	if s.rtts == 0 {
+		return 0
 	}
-	return append(cols, column{"Packets", packets}, column{"A → B", size}, column{"B → A", size},
-		column{"Duration", dur}, column{"State", state}, column{"Problems", problems})
+	return s.rttSum / time.Duration(s.rtts)
+}
+
+// msText formats d in milliseconds for a column, e.g. "12.3 ms", or ""
+// for 0 (not measured).
+func msText(d time.Duration) string {
+	if d <= 0 {
+		return ""
+	}
+	return fmt.Sprintf("%.1f ms", float64(d)/float64(time.Millisecond))
 }
 
 // refreshConversations rebuilds the conversations view's rows from the
@@ -186,6 +219,7 @@ func (m *Model) refreshConversations() {
 		selected = m.convKeys[i]
 	}
 	processes := m.src.HasProcesses()
+	keep, cols := fitTable(convColumns(processes), m.width)
 	rows := make([]row, len(stats))
 	m.convKeys = make([]string, len(stats))
 	cursor := 0
@@ -203,14 +237,14 @@ func (m *Model) refreshConversations() {
 			problems = strconv.Itoa(s.problems)
 		}
 		cells = append(cells, strconv.Itoa(s.packets), humanBytes(s.aBytes), humanBytes(s.bBytes),
-			durationText(s.last.Sub(s.first)), s.state(), problems)
-		rows[i] = row{cells: cells, class: s.rowClass(), ports: [2]uint16{s.aPort, s.bPort}, proto: s.proto, process: s.process}
+			durationText(s.last.Sub(s.first)), msText(s.handshake), msText(s.avgRTT()), s.state(), problems)
+		rows[i] = row{cells: pick(cells, keep), class: s.rowClass(), ports: [2]uint16{s.aPort, s.bPort}, proto: s.proto, process: s.process}
 		m.convKeys[i] = s.key
 		if s.key == selected {
 			cursor = i
 		}
 	}
-	m.convList = m.tableList(m.convList, convColumns(m.width, processes), rows, cursor)
+	m.convList = m.tableList(m.convList, cols, rows, cursor)
 }
 
 // durationText formats d for the Duration column: "0.25s", "12.3s" or
@@ -234,29 +268,15 @@ func (m Model) openConversations() (tea.Model, tea.Cmd) {
 }
 
 // handleConversationsKey applies key press msg to the conversations view:
-// t or esc goes back to the packets, p switches to the process view, enter
-// shows the highlighted connection's packets (as a display filter), q and
-// b leave as in the packet view, s stops the capture, and movement keys
-// move the highlight. It returns the next model and command.
+// enter shows the highlighted connection's packets (as a display filter),
+// the keys every view of totals shares do what tableKey says, and movement
+// keys move the highlight. It returns the next model and command.
 func (m Model) handleConversationsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	m.notice = ""
-	switch msg.String() {
-	case "t", "esc":
-		m.mode = modeNormal
-		return m, nil
-	case "p":
-		return m.openProcesses()
-	case "q":
-		return m.leave(quit)
-	case "b":
-		if m.back == nil {
-			return m, nil
-		}
-		return m.leave(goBack)
-	case "s":
-		m.stopCapture()
-		return m, nil
-	case "enter":
+	if next, cmd, ok := m.tableKey(msg.String()); ok {
+		return next, cmd
+	}
+	if msg.String() == "enter" {
 		return m.showConversation()
 	}
 	m.convList.Update(msg)
@@ -300,14 +320,4 @@ func (m Model) showConversation() (tea.Model, tea.Cmd) {
 
 // conversationsHelp returns the conversations view's key help, fitted to
 // the width.
-func (m Model) conversationsHelp() string {
-	items := []helpItem{{"q quit", 0}}
-	if m.back != nil {
-		items = append(items, helpItem{"b setup", 0})
-	}
-	items = append(items, helpItem{"esc packets", 0}, helpItem{"enter show its packets", 1}, helpItem{"↑/↓ select", 2})
-	if m.src.HasProcesses() {
-		items = append(items, helpItem{"p processes", 3})
-	}
-	return fitHelp(items, m.width)
-}
+func (m Model) conversationsHelp() string { return m.tableHelp("show its packets") }

@@ -156,6 +156,7 @@ func summarize(p *Packet, pkt gopacket.Packet, names *PortNames) {
 			p.Proto = "DNS"
 		}
 		p.Info = dnsInfo(dns)
+		p.DNS = newDNSInfo(dns)
 	}
 
 	if p.Proto == "" {
@@ -214,8 +215,8 @@ func dnsInfo(d *layers.DNS) string {
 }
 
 // Details decodes p.Data again and returns a multi-line description for the
-// detail pane: a frame header line, the process, host names and TCP
-// problem when known, then each
+// detail pane: a frame header line, the process, host names, TCP problem,
+// round-trip time and DNS answer time when known, then each
 // protocol layer with its main
 // fields, then any decode error. It never fails; bytes it can't decode are
 // reported in the text.
@@ -232,6 +233,12 @@ func (p Packet) Details() string {
 	}
 	if p.Problem != "" {
 		fmt.Fprintf(&b, "TCP problem: %s\n", p.Problem)
+	}
+	if p.RTT > 0 {
+		fmt.Fprintf(&b, "Round trip: %s since the data this acknowledges\n", millis(p.RTT))
+	}
+	if p.DNS != nil && p.DNS.Answered {
+		fmt.Fprintf(&b, "DNS answer time: %s since the query\n", millis(p.DNS.Delay))
 	}
 
 	for _, l := range pkt.Layers() {

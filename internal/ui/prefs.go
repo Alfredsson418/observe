@@ -16,6 +16,8 @@ import (
 type Prefs struct {
 	Config config.Config
 	Path   string // the config file to save changes to; "" means don't save
+	// CacheDir is where disk caches go; "" means capture.DefaultCacheDir.
+	CacheDir string
 }
 
 // KnownIDs returns the ids the settings file may use for classes of
@@ -50,11 +52,12 @@ func saveConfigCmd(path string, cfg config.Config) tea.Cmd {
 
 // sameSettings reports whether a and b agree on the settings the options
 // popup can change: host names and colours on/off, the columns, the
-// classes and the colour rules. An empty and a missing list of colour rules
+// memory limit and disk cache, the classes and the colour rules. An empty and a missing list of colour rules
 // count as the same.
 func sameSettings(a, b config.Config) bool {
 	return a.Colours == b.Colours && a.Hostnames == b.Hostnames &&
 		slices.Equal(a.Columns, b.Columns) &&
+		a.MaxPackets == b.MaxPackets && a.DiskCache == b.DiskCache &&
 		maps.Equal(a.Classes, b.Classes) &&
 		slices.Equal(a.Rules, b.Rules)
 }
@@ -66,6 +69,7 @@ func (m *Model) storeSettings() tea.Cmd {
 	cfg := m.list.toConfig(m.prefs.Config)
 	cfg.Hostnames = m.hostnames
 	cfg.Columns = columnSetting(m.columns)
+	cfg.MaxPackets, cfg.DiskCache = m.maxPackets, m.diskCache
 	if sameSettings(cfg, m.prefs.Config) {
 		return nil
 	}

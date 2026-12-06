@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -123,10 +124,16 @@ func TestOptionsColours(t *testing.T) {
 	}
 }
 
-// toRow presses down in the open popup until popup row is highlighted,
-// and returns the model.
+// toRow presses tab in the open popup until popup row's tab shows, then
+// down until the row is highlighted, and returns the model.
 func toRow(t *testing.T, m Model, row int) Model {
 	t.Helper()
+	for i := 0; optionTab(m.options.cursor) != optionTab(row); i++ {
+		if i > numOptTabs {
+			t.Fatalf("never reached the tab of popup row %d", row)
+		}
+		m = send(m, key("tab"))
+	}
 	for i := 0; m.options.cursor != row; i++ {
 		if i > 100 {
 			t.Fatalf("never reached popup row %d", row)
@@ -272,13 +279,13 @@ func TestRuleColoursRows(t *testing.T) {
 // highlighted row in view.
 func TestOptionsScrollsOnShortScreens(t *testing.T) {
 	m, _ := filterable(t, 2)
-	m = send(m, tea.WindowSizeMsg{Width: 100, Height: 18}, key("o"))
+	m = toRow(t, send(m, tea.WindowSizeMsg{Width: 100, Height: 18}, key("o")), optColours)
 	box := m.optionsView()
 	if h := lipgloss.Height(box); h > 16 {
 		t.Fatalf("popup is %d lines on an 18-line screen, want at most 16", h)
 	}
-	if !strings.Contains(box, "Display filter") || !strings.Contains(box, "more") {
-		t.Fatalf("top of the popup should show, with a marker for hidden rows:\n%s", box)
+	if !strings.Contains(box, "Colour rows") || !strings.Contains(box, "more") {
+		t.Fatalf("top of the Colours tab should show, with a marker for hidden rows:\n%s", box)
 	}
 	lines := strings.Split(m.View(), "\n")
 	if !strings.Contains(lines[0], "observe") || !strings.Contains(lines[len(lines)-1], "esc close options") {
@@ -286,7 +293,7 @@ func TestOptionsScrollsOnShortScreens(t *testing.T) {
 	}
 
 	m = toAddRuleRow(t, m)
-	if box = m.optionsView(); !strings.Contains(box, "+ add") || strings.Contains(box, "Display filter") {
+	if box = m.optionsView(); !strings.Contains(box, "+ add") || strings.Contains(box, "Colour rows") {
 		t.Fatalf("popup should have scrolled down to the add-rule row:\n%s", box)
 	}
 }
@@ -360,7 +367,7 @@ func TestHostnames(t *testing.T) {
 		t.Fatalf("destination %q, source %q: want the name with its port, and the address where no name is known", got, m.rows[0].cells[2])
 	}
 
-	m = send(m, key("o"), down, key(" "))
+	m = send(toRow(t, send(m, key("o")), optHostnames), key(" "))
 	if m.hostnames || m.rows[0].cells[3] != p.Dst || m.shownRows[0].cells[3] != p.Dst {
 		t.Fatalf("switching names off should show addresses at once, got %q", m.rows[0].cells[3])
 	}
@@ -373,5 +380,43 @@ func TestHostnames(t *testing.T) {
 	}
 	if named("1.2.3.4", "dns.example", 0) != "dns.example" {
 		t.Error("a name without a port should stand alone")
+	}
+}
+
+// TestOptionsTabs checks that tab and shift+tab go through the popup's
+// tabs, wrapping around, that ↑/↓ stay within a tab, that the tab bar
+// shows which tab is open, and that the box keeps its width.
+func TestOptionsTabs(t *testing.T) {
+	m, _ := filterable(t, 2)
+	m = send(m, key("o"))
+	width := lipgloss.Width(m.optionsView())
+	var seen []int
+	for range numOptTabs + 1 {
+		seen = append(seen, optionTab(m.options.cursor))
+		if !strings.Contains(stripANSI(m.optionsView()), "["+optTabNames[optionTab(m.options.cursor)]+"]") {
+			t.Errorf("the tab bar should mark %s:\n%s", optTabNames[optionTab(m.options.cursor)], stripANSI(m.optionsView()))
+		}
+		if w := lipgloss.Width(m.optionsView()); w != width {
+			t.Errorf("tab %d: box is %d wide, want %d like the others", optionTab(m.options.cursor), w, width)
+		}
+		m = send(m, key("tab"))
+	}
+	if !slices.Equal(seen, []int{optTabFilter, optTabDisplay, optTabMemory, optTabColours, optTabFilter}) {
+		t.Fatalf("tab went through %v", seen)
+	}
+	back := tea.KeyMsg{Type: tea.KeyShiftTab}
+	if m = send(m, back, back); optionTab(m.options.cursor) != optTabColours { // Display → Filter → Colours
+		t.Fatal("shift+tab should go back, wrapping to Colours")
+	}
+
+	m = send(m, key("tab"), key("tab"), key("tab"), down, down, down) // Memory
+	if m.options.cursor != optDiskCache {
+		t.Fatalf("↓ should stop at the Memory tab's last row, got row %d", m.options.cursor)
+	}
+	if m = send(m, key("up"), key("up"), key("up")); m.options.cursor != optMaxPackets {
+		t.Fatalf("↑ should stop at the tab's first row, got row %d", m.options.cursor)
+	}
+	if box := stripANSI(m.optionsView()); strings.Contains(box, "Colour rows") || !strings.Contains(box, "Keep in memory") {
+		t.Errorf("only the Memory tab's rows should show:\n%s", box)
 	}
 }

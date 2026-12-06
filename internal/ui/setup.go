@@ -212,7 +212,8 @@ func (s Setup) View() string {
 	if len(s.devices) > 0 {
 		pos = fmt.Sprintf(" (%d/%d)", s.cursor+1, len(s.devices))
 	}
-	b.WriteString(titleStyle.Render("observe") + " " + dim.Render("choose an interface to capture on"+pos) + "\n\n")
+	title := titleStyle.Render("observe") + " " + dim.Render("choose an interface to capture on"+pos)
+	b.WriteString(titleLine(title, buildCommit(), s.width) + "\n\n")
 
 	if len(s.devices) == 0 {
 		b.WriteString(bad.Render("  no capture interfaces found") + "\n")

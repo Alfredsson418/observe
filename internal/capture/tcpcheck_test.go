@@ -25,9 +25,20 @@ type segment struct {
 // resulting packet's Problem.
 func tcpStream(t *testing.T, segs []segment) []string {
 	t.Helper()
+	var got []string
+	for _, p := range tcpPackets(t, segs) {
+		got = append(got, p.Problem)
+	}
+	return got
+}
+
+// tcpPackets runs segs through one tcpTracker, in order, and returns the
+// resulting packets.
+func tcpPackets(t *testing.T, segs []segment) []Packet {
+	t.Helper()
 	tr := newTCPTracker()
 	start := time.Unix(1_700_000_000, 0)
-	var got []string
+	var got []Packet
 	for _, s := range segs {
 		src, dst, sport, dport := ipB, ipA, layers.TCPPort(443), layers.TCPPort(51000)
 		if s.out {
@@ -46,7 +57,7 @@ func tcpStream(t *testing.T, segs []segment) []string {
 		if p.Problem != "" && (p.Class != ClassTCPProblem || !strings.HasPrefix(p.Info, "["+p.Problem+"] ")) {
 			t.Errorf("packet with %q: class %v, info %q", p.Problem, p.Class, p.Info)
 		}
-		got = append(got, p.Problem)
+		got = append(got, p)
 	}
 	return got
 }
@@ -145,5 +156,32 @@ func TestProblemFilter(t *testing.T) {
 	}
 	if k := f.root.kernel(); k != "(tcp port 443)" {
 		t.Errorf("kernel part %q, want (tcp port 443)", k)
+	}
+}
+
+// TestTCPRoundTrip checks that ACKs are timed against the data they
+// acknowledge (the newest segment they cover), handshake included, and that
+// ACKs for resent data are not timed.
+func TestTCPRoundTrip(t *testing.T) {
+	ms := time.Millisecond
+	got := tcpPackets(t, []segment{
+		{out: true, flags: "S", seq: 100, win: 1000},
+		{flags: "SA", seq: 500, ack: 101, win: 1000, at: 30 * ms},           // acks the SYN: 30 ms
+		{out: true, flags: "A", seq: 101, ack: 501, win: 1000, at: 31 * ms}, // acks the SYN,ACK: 1 ms
+		{out: true, flags: "A", seq: 101, ack: 501, win: 1000, data: 10, at: 40 * ms},
+		{out: true, flags: "A", seq: 111, ack: 501, win: 1000, data: 10, at: 45 * ms},
+		{flags: "A", seq: 501, ack: 121, win: 1000, at: 70 * ms}, // both: 25 ms from the newer
+		{out: true, flags: "A", seq: 121, ack: 501, win: 1000, data: 10, at: 80 * ms},
+		{out: true, flags: "A", seq: 121, ack: 501, win: 1000, data: 10, at: 400 * ms}, // resent
+		{flags: "A", seq: 501, ack: 131, win: 1000, at: 420 * ms},                      // not timed
+	})
+	want := []time.Duration{0, 30 * ms, ms, 0, 0, 25 * ms, 0, 0, 0}
+	for i, p := range got {
+		if p.RTT != want[i] {
+			t.Errorf("segment %d: RTT %v, want %v", i, p.RTT, want[i])
+		}
+	}
+	if !strings.Contains(got[1].Details(), "Round trip: 30.0 ms") {
+		t.Errorf("details should show the round trip:\n%s", got[1].Details())
 	}
 }

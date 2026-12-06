@@ -27,11 +27,13 @@ internal/capture/
   globals.go                fixed values: snapshot lengths, read timeout, services path
   services.go               PortNames: port → name from overrides, then /etc/services
   save.go                   Save: packets to a new file (never overwrites); .pcap/.cap classic, else pcapng
+  cache.go                  Cache: pcapng file written in the background (disk_cache); SaveTo, Remove
   hosts.go                  hostTable: names IPs from DNS answers and TLS SNI (serverName)
-  pcapng.go                 pcapng writer with process comments; readProcesses reads them back
+  pcapng.go                 ngWriter: streaming pcapng with process comments; readProcesses reads them back
   filter.go                 DisplayFilter: a filter matched against held packets (nil matches all)
   expr.go                   filter syntax: BPF plus "process NAME", "pid N" and "problem [WORDS]"; kernel() splits off plain BPF
-  tcpcheck.go               tcpTracker: TCP problems (retransmission, dup ACK, …) into Packet.Problem
+  tcpcheck.go               tcpTracker: TCP problems into Packet.Problem, ACK round trips into Packet.RTT
+  dnstime.go                DNSInfo (Packet.DNS); dnsTracker times DNS answers against their queries
 internal/procs/
   procs.go                  Watcher: polls lsof, maps local ports to processes (Table)
   globals.go                RefreshInterval
@@ -45,12 +47,16 @@ internal/ui/
   model.go                  packet view: state, Start/New, Update, key handling, taking in packets
   view.go                   packet view drawing: title, list, detail pane, status and help lines
   leave.go                  quitting, going back, the save prompt and unsaved-packets question
+  memory.go                 max_packets (trim, stepMaxPackets) and the disk cache (start/stop, saving from it)
   filter.go                 the display filter typed with /
   packetlist.go             the scrolling packet list, with rows coloured by capture.Class
-  procview.go               the process view (p): traffic per program, enter filters to it
-  convview.go               the conversations view (t): traffic per TCP/UDP connection, enter filters to it
+  procview.go               the Processes tab: traffic per program, enter filters to it
+  convview.go               the Conversations tab: traffic per TCP/UDP connection, enter filters to it
+  dnsview.go                the DNS tab: names looked up, addresses, answer times; enter filters to them
+  tables.go                 the tabs (tabs, switchTab, tabBar) and what the views of totals share: fitTable, tableList, tableKey
   columns.go                the packet list's columns: columnInfo, the user's choice and order, widths, cells
   mouse.go                  scrollWheel: the mouse wheel as arrow keys
+  version.go                buildCommit (from the binary's build info) and titleLine, which puts it top right
   options.go                the analysis options popup (o) and overlay() for drawing it on top
   prefs.go                  Prefs (settings + file path, shared by pointer); saves popup changes
   setup.go                  setup screen: pick interface + filter, then hands over to the packet view
@@ -93,19 +99,35 @@ own file, like `filter.go` or `leave.go`.
    the filter, and are what the table displays. The table cursor indexes
    `shownRows`, so always go through `selected()` to get a packet. Any code that
    adds, drops or clears packets must update `shown`/`shownRows` too.
-4. The UI keeps at most `maxPackets` packets. `Packet.Data` keeps the raw bytes,
+4. The UI keeps at most `m.maxPackets` packets (the `max_packets` setting);
+   `trim` drops the oldest by reslicing, so it costs only what it drops.
+   With the disk cache on, `drain` also hands every batch to `m.cache`
+   (never blocking), saving writes from the cache, and every way out
+   (`finish`, `ctrl+c`, `c`) must call `stopCache` so the file is deleted. `Packet.Data` keeps the raw bytes,
    so `Details()` and `Hex()` decode on demand, only for the selected packet.
 5. `Run` also tags each packet with its process (live: `ProcessFinder`; file:
    the pcapng comments `readProcesses` found, by packet index in the file),
-   its host names (`hostTable.observe`) and its TCP problem
-   (`tcpTracker.check`). Both run before the userspace filter, so packets it
+   its host names (`hostTable.observe`), its TCP problem and round trip
+   (`tcpTracker.check`) and its DNS answer time (`dnsTracker.check`). They
+   run before the userspace filter, so packets it
    drops still teach names and keep connections whole. File processes are
    matched by index, so when a file has them the whole filter runs in
    userspace: a kernel BPF filter would skip packets and shift the indexes.
-6. The process (`p`) and conversations (`t`) views count every packet
-   received in `drain`, paused or filtered or not, and rebuild their rows
-   from those totals (`refreshTables`); they don't read `packets`, so `c`
-   must clear their totals too.
+6. The Processes, Conversations and DNS tabs count packets as `drain`
+   receives them, paused or not, into `totals` (embedded in `Model`), and
+   rebuild their rows from those (`refreshTables`); they don't read
+   `packets`, so `c` must clear their totals too. With a display filter set,
+   `totals` counts only matching packets and `everything` counts all;
+   `applyFilter` calls `retally` to swap or recount them, so any other code
+   that changes `m.filter` must go through `applyFilter`. Their columns come from `fitTable`, which
+   drops low-priority columns on narrow screens: build each row's cells in
+   the full column order and pass them through `pick`. Keys they share
+   (←/→ to switch tabs, esc, q, b, s) go through `tableKey`. A new tab
+   needs a mode, an entry in `tabs` and `tabNames`, a case in `switchTab`,
+   `refreshTables`, `View` and `bottomLine`, and a test in its own
+   `_test.go`. In
+   a live capture their clock (`procsNow`) runs on wall time between packets
+   (`advanceClock`); files keep packet time.
 
 ## Conventions
 
@@ -169,16 +191,19 @@ own file, like `filter.go` or `leave.go`.
   ports and Proto for this, so `appendPackets` must fill `row.ports` and
   `row.proto`.
 - **Options popup:** settings that change how packets are analysed or shown
-  belong in the options popup (`options.go`): add a row constant, handle it
-  in `toggleOption` or `handleOptionsKey`, draw it in `optionsView`, and test
-  it in `options_test.go`. Changes apply at once. The popup is drawn over the
+  belong in the options popup (`options.go`): add a row constant, put it on a
+  tab (`optionTab`, `tabRows`; a new tab also needs an entry in
+  `optTabNames`), handle it in `toggleOption` or `handleOptionsKey`, draw it
+  in that tab's case of `optionsBody`, give it help in `optionsHelpFor`, and
+  test it in `options_test.go` (reach it with `toRow`, which switches tabs).
+  The box is as wide as its widest tab, so switching tabs never resizes it. Changes apply at once. The popup is drawn over the
   screen by `overlay`, so it must never change the screen's height, and it is
   kept at most `height-2` lines tall (scrolling its body via `scrollLines`) so
   the bottom line with the way out stays visible. Rows after the class
   toggles move as colour rules are added: use `firstRuleRow`, `ruleAt` and
   `addRuleRow`, not fixed numbers. Rows with a text field (the filter and
-  add-rule rows) take letters as text, so only arrows, tab and esc move or
-  close there.
+  add-rule rows) take letters as text, so only arrows, tab and esc move,
+  switch tabs or close there.
 - **Terminals differ; don't depend on them.** observe asks the terminal for
   its background colour in `run` (main.go) before Bubble Tea starts, because
   asked later the answer races the key reader (macOS Terminal is slow enough

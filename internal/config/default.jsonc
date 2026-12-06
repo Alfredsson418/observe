@@ -39,6 +39,21 @@
   //   info         a summary of the packet
   "columns": ["no", "time", "source", "destination", "proto", "process", "length", "info"],
 
+  // How many packets observe keeps in memory, from 1000 to 10000000. When
+  // there are more, the oldest are dropped from the list (the Processes,
+  // Conversations and DNS tabs still count them). Each packet takes about
+  // its size plus 500 bytes, so 1000000 full-size packets need some 2 GB.
+  // The "Keep in memory" row in the popup changes it.
+  "max_packets": 20000,
+
+  // Also write every packet to a cache file on disk (pcapng, in an
+  // "observe" folder in the system's temporary directory), so packets
+  // dropped from memory aren't lost: saving (w) then saves every packet
+  // since the capture started or was cleared. The file is deleted when you
+  // quit, go back to setup, clear (c) or switch this off. The "Write
+  // packets to a disk cache" switch in the popup is the same.
+  "disk_cache": false,
+
   // Colour rows at all. The same as the "Colour rows" switch in the popup.
   "colours": true,
 
