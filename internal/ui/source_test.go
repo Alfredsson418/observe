@@ -16,6 +16,7 @@ import (
 type fakeSource struct {
 	name, filter string
 	file         bool
+	procs        bool
 	err          error
 
 	once  sync.Once
@@ -55,6 +56,9 @@ func (f *fakeSource) Filter() string { return f.filter }
 
 // IsFile reports whether the test made it a file source.
 func (f *fakeSource) IsFile() bool { return f.file }
+
+// HasProcesses reports whether the test said packets carry processes.
+func (f *fakeSource) HasProcesses() bool { return f.procs }
 
 // fakeOpener returns an Opener that opens fake live captures, recording each
 // one in *opened.

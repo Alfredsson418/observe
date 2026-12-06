@@ -144,10 +144,10 @@ func typeRule(m Model, text string) Model {
 	return send(m, key("enter"))
 }
 
-// TestColourRules checks adding rules for ports and services (with spaces
-// ignored, and bad or duplicate entries refused), that letters are typed
-// rather than used as movement keys, changing a rule's colour with
-// wrap-around, and removing one.
+// TestColourRules checks adding rules for ports, processes (spaces
+// allowed) and proto:NAME protocols, with bad or duplicate entries refused,
+// that letters are typed rather than used as movement keys, changing a
+// rule's colour with wrap-around, and removing one.
 func TestColourRules(t *testing.T) {
 	m, _ := filterable(t, 2)
 	m = toAddRuleRow(t, send(m, key("o")))
@@ -155,7 +155,7 @@ func TestColourRules(t *testing.T) {
 		t.Fatal("the rule field should have focus on its row")
 	}
 
-	m = typeRule(m, "80 80") // the space is ignored
+	m = typeRule(m, "8080")
 	if len(m.list.rules) != 1 || m.list.rules[0] != (colourRule{port: 8080}) {
 		t.Fatalf("rules = %v, want port 8080 in the first colour", m.list.rules)
 	}
@@ -164,10 +164,12 @@ func TestColourRules(t *testing.T) {
 	}
 
 	for text, want := range map[string]string{
-		"8080":  "already has a colour",
-		"0":     "is not a port",
-		"70000": "is not a port",
-		"":      "type a port or a service",
+		"8080":      "already has a colour",
+		"0":         "is not a port",
+		"70000":     "is not a port",
+		"":          "type a port, a process or proto:NAME",
+		"proto:a b": "not a protocol name",
+		"proto:":    "not a protocol name",
 	} {
 		m = typeRule(m, text)
 		if !strings.Contains(m.options.ruleErr, want) || len(m.list.rules) != 1 {
@@ -182,18 +184,23 @@ func TestColourRules(t *testing.T) {
 	}
 	m.options.ruleField.SetValue("")
 
-	m = typeRule(m, "ssh")
-	if m.list.rules[1] != (colourRule{service: "ssh", colour: 1}) || !strings.Contains(m.View(), "ssh is now orange") {
-		t.Fatalf("second rule should be the ssh service in the next unused colour: %v", m.list.rules[1])
+	m = typeRule(m, "Google Chrome")
+	if m.list.rules[1] != (colourRule{process: "Google Chrome", colour: 1}) || !strings.Contains(m.View(), "process Google Chrome is now orange") {
+		t.Fatalf("second rule should be the process in the next unused colour: %v", m.list.rules[1])
 	}
-	if m = typeRule(m, "SSH"); !strings.Contains(m.options.ruleErr, "already has a colour") {
-		t.Errorf("services should be compared without case: %q", m.options.ruleErr)
+	if m = typeRule(m, "google chrome"); !strings.Contains(m.options.ruleErr, "already has a colour") {
+		t.Errorf("processes should be compared without case: %q", m.options.ruleErr)
 	}
 	m.options.ruleField.SetValue("")
+	if m = typeRule(m, "Proto:SSH"); len(m.list.rules) != 3 || m.list.rules[2].protocol != "SSH" {
+		t.Fatalf("proto:SSH should add a protocol rule: %v", m.list.rules)
+	}
+	m = send(m, tea.KeyMsg{Type: tea.KeyUp})
+	m = send(m, key("d")) // remove the protocol rule again
 
-	m = send(m, tea.KeyMsg{Type: tea.KeyUp}) // up to the ssh rule
+	m = send(m, tea.KeyMsg{Type: tea.KeyUp}) // up to the process rule
 	if i, ok := m.ruleAt(m.options.cursor); !ok || i != 1 {
-		t.Fatalf("expected the ssh rule highlighted, cursor %d", m.options.cursor)
+		t.Fatalf("expected the process rule highlighted, cursor %d", m.options.cursor)
 	}
 	m = send(m, key("right"))
 	if m.list.rules[1].colour != 2 {
@@ -206,12 +213,12 @@ func TestColourRules(t *testing.T) {
 
 	m = send(m, key("d"))
 	if len(m.list.rules) != 1 || m.list.rules[0].port != 8080 {
-		t.Fatalf("d should remove the ssh rule: %v", m.list.rules)
+		t.Fatalf("d should remove the process rule: %v", m.list.rules)
 	}
 	if m.options.cursor != m.addRuleRow() || !m.options.ruleField.Focused() {
 		t.Fatal("after removing the last rule the add-rule row should be highlighted and focused")
 	}
-	if !strings.Contains(m.View(), "ssh removed") {
+	if !strings.Contains(m.View(), "process Google Chrome removed") {
 		t.Fatal("removal not confirmed")
 	}
 }
@@ -229,7 +236,7 @@ func TestRuleColoursRows(t *testing.T) {
 
 	l := defaultList(nil)
 	l.off[capture.ClassDNS] = true
-	l.rules = []colourRule{{port: 53, colour: 3}, {port: 50000, colour: 5}, {service: "ssh", colour: 6}}
+	l.rules = []colourRule{{port: 53, colour: 3}, {port: 50000, colour: 5}, {protocol: "ssh", colour: 6}}
 	dns := row{class: capture.ClassDNS, ports: [2]uint16{50000, 53}, proto: "DNS"}
 	style, ok := l.rowStyle(dns)
 	if !ok || style.GetForeground() != l.palette[3].style.GetForeground() {

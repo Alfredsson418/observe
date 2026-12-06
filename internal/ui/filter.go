@@ -4,6 +4,7 @@
 package ui
 
 import (
+	"errors"
 	"fmt"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -29,7 +30,7 @@ func (m Model) openFilter() (tea.Model, tea.Cmd) {
 func (m Model) handleFilterKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "enter":
-		f, err := capture.NewDisplayFilter(m.input.Value(), m.src.LinkType())
+		f, err := m.compileFilter(m.input.Value())
 		if err != nil {
 			m.filterErr = err.Error()
 			return m, nil
@@ -52,10 +53,21 @@ func (m Model) handleFilterKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	var cmd tea.Cmd
 	m.input, cmd = m.input.Update(msg)
 	m.filterErr = ""
-	if _, err := capture.NewDisplayFilter(m.input.Value(), m.src.LinkType()); err != nil {
+	if _, err := m.compileFilter(m.input.Value()); err != nil {
 		m.filterErr = err.Error()
 	}
 	return m, cmd
+}
+
+// compileFilter compiles the display filter text for this capture. It
+// returns nil for an empty filter, and an error if text doesn't compile or
+// filters by process when the source doesn't know processes.
+func (m Model) compileFilter(text string) (*capture.DisplayFilter, error) {
+	f, err := capture.NewDisplayFilter(text, m.src.LinkType())
+	if err == nil && f.NeedsProcesses() && !m.src.HasProcesses() {
+		return nil, errors.New("this capture doesn't know processes (only live captures do)")
+	}
+	return f, err
 }
 
 // applyFilter makes f the display filter (nil shows everything) and rebuilds

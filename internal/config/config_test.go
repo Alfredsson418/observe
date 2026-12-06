@@ -84,14 +84,14 @@ func TestLoadComments(t *testing.T) {
 		/* off for now */ "colours": false, // trailing comment
 		"port_names": { "8080": "http://proxy", },
 		"colour_rules": [
-			{ "service": "ssh", "colour": "blue", },
+			{ "protocol": "ssh", "colour": "blue", },
 		],
 	}`)
 	cfg, _, err := Load(path, ids)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Colours || cfg.PortNames[8080] != "http://proxy" || len(cfg.Rules) != 1 || cfg.Rules[0].Service != "ssh" {
+	if cfg.Colours || cfg.PortNames[8080] != "http://proxy" || len(cfg.Rules) != 1 || cfg.Rules[0].Protocol != "ssh" {
 		t.Errorf("settings not read: %+v", cfg)
 	}
 	if _, ok := cfg.PortNames[53]; ok {
@@ -112,12 +112,16 @@ func TestLoadErrors(t *testing.T) {
 		{"line after comments", "// note\n// note\n{\n  \"colours\": 1\n}", "config.json:4:"},
 		{"empty palette", `{"palette": []}`, "at least one colour"},
 		{"duplicate palette name", `{"palette": [{"name": "a"}, {"name": "a"}]}`, "different, non-empty name"},
-		{"no port or service", `{"colour_rules": [{"colour": "red"}]}`, "a port or a service, not both"},
-		{"port and service", `{"colour_rules": [{"port": 22, "service": "SSH", "colour": "red"}]}`, "a port or a service, not both"},
+		{"nothing to match", `{"colour_rules": [{"colour": "red"}]}`, "one of port, protocol or process"},
+		{"port and protocol", `{"colour_rules": [{"port": 22, "protocol": "SSH", "colour": "red"}]}`, "one of port, protocol or process"},
+		{"protocol and process", `{"colour_rules": [{"protocol": "SSH", "process": "ssh", "colour": "red"}]}`, "one of port, protocol or process"},
+		{"old service key", `{"colour_rules": [{"service": "SSH", "colour": "red"}]}`, `unknown field "service"`},
+		{"spaced process", `{"colour_rules": [{"process": " chrome", "colour": "red"}]}`, "starts or ends with spaces"},
+		{"repeated process", `{"colour_rules": [{"process": "Chrome", "colour": "red"}, {"process": "chrome", "colour": "blue"}]}`, "listed twice"},
 		{"bad port", `{"colour_rules": [{"port": 70000, "colour": "red"}]}`, "70000 is not a port"},
-		{"bad service", `{"colour_rules": [{"service": "my service", "colour": "red"}]}`, "not a service name"},
+		{"bad protocol", `{"colour_rules": [{"protocol": "my proto", "colour": "red"}]}`, "not a protocol name"},
 		{"repeated port", `{"colour_rules": [{"port": 80, "colour": "red"}, {"port": 80, "colour": "blue"}]}`, "listed twice"},
-		{"repeated service", `{"colour_rules": [{"service": "SSH", "colour": "red"}, {"service": "ssh", "colour": "blue"}]}`, "listed twice"},
+		{"repeated protocol", `{"colour_rules": [{"protocol": "SSH", "colour": "red"}, {"protocol": "ssh", "colour": "blue"}]}`, "listed twice"},
 		{"unknown colour", `{"colour_rules": [{"port": 80, "colour": "mauve"}]}`, `"mauve", which is not in palette`},
 	}
 	for _, tt := range tests {
@@ -140,7 +144,7 @@ func TestSaveRoundTrip(t *testing.T) {
 	path := filepath.Join(dir, "config.jsonc")
 	cfg := Default()
 	cfg.Colours = false
-	cfg.Rules = []Rule{{Port: 5432, Colour: "blue"}, {Service: "SSH", Colour: "red"}}
+	cfg.Rules = []Rule{{Port: 5432, Colour: "blue"}, {Protocol: "SSH", Colour: "red"}, {Process: "Google Chrome", Colour: "green"}}
 	if err := Save(path, cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -149,7 +153,7 @@ func TestSaveRoundTrip(t *testing.T) {
 		t.Fatalf("round trip: err=%v\n got %+v\nwant %+v", err, got, cfg)
 	}
 	data, _ := os.ReadFile(path)
-	for _, want := range []string{`"palette"`, `"malformed"`, `"5353": "mDNS"`, "// observe settings.", `{ "service": "SSH", "colour": "red" }`} {
+	for _, want := range []string{`"palette"`, `"malformed"`, `"5353": "mDNS"`, "// observe settings.", `{ "protocol": "SSH", "colour": "red" }`, `{ "process": "Google Chrome", "colour": "green" }`} {
 		if !strings.Contains(string(data), want) {
 			t.Errorf("saved file should spell out every setting; missing %s", want)
 		}
@@ -185,7 +189,7 @@ func TestSaveKeepsComments(t *testing.T) {
 	dns := cfg.Classes["dns"]
 	dns.Enabled = false
 	cfg.Classes["dns"] = dns
-	cfg.Rules = append(cfg.Rules, Rule{Service: "TLS", Colour: "purple"})
+	cfg.Rules = append(cfg.Rules, Rule{Process: "node", Colour: "purple"})
 	if err := Save(path, cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -198,7 +202,7 @@ func TestSaveKeepsComments(t *testing.T) {
 		"// DNS is noisy",
 		`"dns":  { "enabled": false,  "light": "#af5f00", "dark": "#ffd787" },`,
 		`"arp":  { "enabled": true,  "dark": "#d7d7af" },`,
-		`{ "service": "TLS", "colour": "purple" }`,
+		`{ "process": "node", "colour": "purple" }`,
 		`"palette": [`, // missing from the file, so added
 	} {
 		if !strings.Contains(got, want) {

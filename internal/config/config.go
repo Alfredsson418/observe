@@ -47,13 +47,29 @@ type PaletteColour struct {
 }
 
 // Rule colours every packet that matches it with the palette colour named
-// Colour. It matches either by Port, a TCP/UDP port in either direction, or
-// by Service, the service or protocol name in the Proto column (compared
-// without case); exactly one of them is set.
+// Colour. Exactly one of its matchers is set:
+//
+//   - Port, a TCP/UDP port in either direction;
+//   - Protocol, the name in the Proto column (any case), such as SSH;
+//   - Process, the program on this machine that sent or receives the packet,
+//     matching when its name contains Process (any case), such as chrome.
 type Rule struct {
-	Port    int    `json:"port,omitempty"`
-	Service string `json:"service,omitempty"`
-	Colour  string `json:"colour"`
+	Port     int    `json:"port,omitempty"`
+	Protocol string `json:"protocol,omitempty"`
+	Process  string `json:"process,omitempty"`
+	Colour   string `json:"colour"`
+}
+
+// What names what r matches, e.g. "port 8080", "protocol SSH" or "process
+// chrome", for messages.
+func (r Rule) What() string {
+	switch {
+	case r.Protocol != "":
+		return "protocol " + r.Protocol
+	case r.Process != "":
+		return "process " + r.Process
+	}
+	return fmt.Sprintf("port %d", r.Port)
 }
 
 // Config is the whole settings file.
@@ -170,9 +186,9 @@ func lineOf(data []byte, err error) string {
 	return ":" + strconv.Itoa(1+bytes.Count(data[:offset], []byte("\n")))
 }
 
-// ServicePattern matches the service names colour rules accept: what the
+// ProtocolPattern matches the protocol names colour rules accept: what the
 // Proto column can show, such as SSH, HTTP-ALT or mDNS.
-var ServicePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]*$`)
+var ProtocolPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]*$`)
 
 // colourPattern matches the colour values lipgloss understands: an ANSI
 // colour number or a #rrggbb hex colour.
@@ -195,9 +211,9 @@ func (c Colour) check(what string) error {
 
 // Validate checks c for mistakes a user could make when editing the file:
 // classes not in classIDs, bad colour values, an empty or ambiguous palette,
-// and colour rules that don't have exactly one of port and service, have a
-// bad port or service name, repeat an earlier rule, or use a colour name not
-// in the palette. It returns the first problem found, or nil.
+// and colour rules that don't have exactly one of port, protocol and
+// process, have a bad port or protocol name, repeat an earlier rule, or use
+// a colour name not in the palette. It returns the first problem found, or nil.
 func (c Config) Validate(classIDs []string) error {
 	known := map[string]bool{}
 	for _, id := range classIDs {
@@ -228,17 +244,22 @@ func (c Config) Validate(classIDs []string) error {
 
 	seen := map[string]bool{}
 	for _, r := range c.Rules {
-		what := fmt.Sprintf("port %d", r.Port)
-		if r.Service != "" {
-			what = "service " + r.Service
+		set := 0
+		for _, on := range []bool{r.Port != 0, r.Protocol != "", r.Process != ""} {
+			if on {
+				set++
+			}
 		}
+		what := r.What()
 		switch {
-		case (r.Port == 0) == (r.Service == ""):
-			return fmt.Errorf("colour_rules: each rule needs a port or a service, not both (problem: %+v)", r)
-		case r.Service == "" && (r.Port < 1 || r.Port > 65535):
+		case set != 1:
+			return fmt.Errorf("colour_rules: each rule needs one of port, protocol or process (problem: %+v)", r)
+		case r.Port != 0 && (r.Port < 1 || r.Port > 65535):
 			return fmt.Errorf("colour_rules: %d is not a port; use 1 to 65535", r.Port)
-		case r.Service != "" && !ServicePattern.MatchString(r.Service):
-			return fmt.Errorf("colour_rules: %q is not a service name; use letters, digits, - _ . and +", r.Service)
+		case r.Protocol != "" && !ProtocolPattern.MatchString(r.Protocol):
+			return fmt.Errorf("colour_rules: %q is not a protocol name; use letters, digits, - _ . and +", r.Protocol)
+		case r.Process != "" && strings.TrimSpace(r.Process) != r.Process:
+			return fmt.Errorf("colour_rules: process %q starts or ends with spaces", r.Process)
 		case seen[strings.ToLower(what)]:
 			return fmt.Errorf("colour_rules: %s is listed twice", what)
 		case !names[r.Colour]:

@@ -34,7 +34,7 @@ There are two ways to start observe:
 Usage: observe [options] [filter expression]
 
   -i string   interface to capture on (default: first non-loopback interface)
-  -f string   BPF filter, e.g. "tcp port 443" (may also be given as trailing arguments)
+  -f string   capture filter, e.g. "tcp port 443" or "process chrome" (may also be given as trailing arguments)
   -r string   read packets from a pcap/pcapng file instead of capturing live
   -l          list available interfaces and exit
   -s int      snapshot length: max bytes captured per packet (default 65535)
@@ -46,6 +46,7 @@ Examples:
   sudo observe
   sudo observe -i en0
   sudo observe -i lo0 tcp port 8080
+  sudo observe process chrome
   observe -r capture.pcap
 ```
 
@@ -57,7 +58,7 @@ Setup screen:
 
 | Key | Action |
 | --- | --- |
-| `↑`/`↓`, `j`/`k`, `g`/`G` | choose an interface |
+| `↑`/`↓`, `j`/`k`, `g`/`G`, mouse wheel | choose an interface |
 | `/`, `tab` | edit the filter (`tab` or `esc` goes back to the list) |
 | `enter` | start capturing |
 | `q`, `esc` | quit (`ctrl+c` while editing the filter) |
@@ -66,7 +67,9 @@ Packet view:
 
 | Key | Action |
 | --- | --- |
-| `↑`/`↓`, `j`/`k`, `PgUp`/`PgDn` | select packet |
+| `↑`/`↓`, `j`/`k`, mouse wheel | select packet (or scroll the detail pane when it has focus) |
+| `u`/`d`, `ctrl+b`/`ctrl+f` | half a page / a page up or down (`PgUp`/`PgDn` too, where the terminal sends them) |
+| `g`/`G` | first / last packet (`Home`/`End` too) |
 | `enter` | toggle the detail pane |
 | `/` | set the display filter (see below) |
 | `o` | open the analysis options popup (see below) |
@@ -81,6 +84,20 @@ Packet view:
 | `esc` | close the detail pane; with nothing open, shows how to leave |
 | `q` | quit |
 | `ctrl+c` | quit at once, without asking about unsaved packets |
+
+<h3>Terminals</h3>
+
+observe works the same in macOS Terminal, iTerm2 and VS Code's terminal:
+
+- The mouse wheel scrolls whatever has focus. observe reads the wheel itself,
+  so it doesn't depend on the terminal turning the wheel into keys.
+- macOS Terminal keeps `PgUp`, `PgDn`, `Home` and `End` (fn + arrows) for
+  scrolling its own window, so they never reach observe there. Use `u`/`d`,
+  `ctrl+b`/`ctrl+f` and `g`/`G` instead, which work everywhere.
+- Because observe reads the mouse, selecting text by dragging goes to observe
+  instead of the terminal. To copy text, turn mouse reporting off for a
+  moment (macOS Terminal: View → Allow Mouse Reporting, `⌘R`) or hold your
+  terminal's bypass key while dragging.
 
 If there are unsaved packets, `q` and `b` ask first: `s` saves, `d` discards,
 `esc` cancels.
@@ -127,11 +144,15 @@ immediately in the list behind it.
 - **Colour rows by kind of traffic:** turns all row colours on or off.
 - **One checkbox per kind of traffic:** each is shown in its own colour. `a`
   switches them all on and `n` all off.
-- **Port & service colours:** colour every packet of a port or a service you
-  choose. On the `+ add` row, type a port number (`8080`) or a service name
-  as shown in the Proto column (`SSH`, `DNS`, `HTTP-ALT`, any case) and press
-  `enter`. A port matches TCP or UDP packets to or from it; a service matches
-  packets whose Proto column shows that name, whichever side is the server.
+- **Port, process & protocol colours:** colour every packet of a port, a
+  program or a protocol you choose. On the `+ add` row, type one of these and
+  press `enter`:
+  - a port number, `8080`: TCP or UDP packets to or from it;
+  - part of a process name, `chrome` or `Google Chrome`: packets this
+    machine's program sent or received (see [Processes](#processes));
+  - `proto:` and a name from the Proto column, `proto:SSH`: packets that show
+    that name, in any case.
+
   Each new rule gets a colour not used yet. On a rule's row, `←`/`→` changes
   its colour (red, orange, yellow, green, cyan, blue, purple, pink, black on
   yellow, white on blue) and `d` removes it. These colours take priority over
@@ -139,7 +160,7 @@ immediately in the list behind it.
   in the list wins. The "Colour rows" switch turns them off too.
 
 Move with `↑`/`↓` or `tab`, toggle with `space`, and close with `esc` (or `o`
-when not typing a filter, port or service). On short terminals the popup scrolls. When you close
+when not typing in a field). On short terminals the popup scrolls. When you close
 the popup, changed colour settings are saved to the settings file (below); the
 display filter is not saved.
 
@@ -164,7 +185,7 @@ the values that changed, so your comments and layout stay.
 | `colours` | colour rows at all (`true`/`false`) |
 | `classes` | per kind of traffic (`tcp`, `tls`, `http`, `tcp_control`, `tcp_reset`, `udp`, `dns`, `icmp`, `icmp_error`, `arp`, `malformed`): `enabled`, and its colour as `light`, `dark` and optional `background` |
 | `palette` | the named colours colour rules can use, in the order `←`/`→` cycles through them |
-| `colour_rules` | your port and service colours, `{"port": 8080, "colour": "red"}` or `{"service": "SSH", "colour": "blue"}`; the first match wins |
+| `colour_rules` | your colour rules, each matching one of `"port": 8080`, `"process": "chrome"` or `"protocol": "SSH"`, with a `"colour"` from the palette; the first match wins |
 | `port_names` | names for ports that take priority over `/etc/services`, e.g. `"53": "DNS"`; giving it replaces the default list |
 
 Colours are hex (`"#ff5f5f"`); ANSI 256-colour numbers (`"203"`) also work. `light` is
@@ -175,16 +196,48 @@ and doesn't start until you fix it (or delete the file).
 <h2>Filters</h2>
 
 Both filters use <a href="https://biot.com/capstats/bpf.html">Berkeley Packet Filter (BPF) syntax</a>,
-e.g. `udp port 53`, `host 10.0.0.1`, `tcp and not port 22`.
+e.g. `udp port 53`, `host 10.0.0.1`, `tcp and not port 22`, with two
+additions for live captures:
+
+- `process NAME` matches packets of programs on this machine whose name contains
+  NAME, in any case: `process chrome` matches "Google Chrome Helper". Names
+  can be several words, or "quoted".
+- `pid N` matches the process with id N.
+
+Mix them with BPF using `and`, `or`, `not` and parentheses:
+`process chrome and tcp port 443`, `udp and not process mDNSResponder`. When a
+filter uses them, each BPF part must be complete on its own: write
+`port 80 or port 443`, not `port 80 or 443`.
 
 - **Capture filter** (`-f`, trailing arguments, or the setup screen) decides which
-  packets are captured at all. Packets it rejects are never seen.
+  packets are captured at all. Packets it rejects are never seen. With
+  `process`, the plain BPF parts still run in the kernel and observe drops the
+  other processes' packets as they arrive.
 - **Display filter** (`/` in the packet view) only hides rows. Every packet is
   kept, and changing or clearing the filter brings hidden packets back. It also
   applies to packets that arrive later. The expression is checked as you type;
   an empty filter shows everything. While a display filter is set, the title bar
   shows it and the status line says how many packets are shown. The counters and
   saving (`w`) still cover all packets, hidden ones included.
+<h2 id="processes">Processes</h2>
+
+In a live capture the list has a Process column: the program on this machine
+that sent or receives each packet, and the details pane (`enter`) shows its
+process id. Packets don't carry this, so observe asks `lsof` for every open
+socket about once a second and matches each packet's local port. That means:
+
+- Only traffic to or from this machine has a process; traffic between other
+  machines seen on the network has none.
+- Without root, only your own processes are seen, but capturing needs root
+  anyway.
+- A connection that opens and closes between two looks (a single DNS query,
+  say) may have no process.
+- Packets read from a file (`-r`) have no process, so process filters and the
+  column are not available for them.
+- `lsof` must be installed. It is on macOS; on Linux it may need
+  `apt install lsof` or the like. Without it, observe says so and runs
+  without processes.
+
 <!--
 <h1>Want to contribute to the project?</h1>
 <p>Read about contribution to this project over at <a href="CONTRIBUTING.md">CONTRIBUTING.md</a></p>

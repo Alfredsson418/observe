@@ -104,7 +104,7 @@ func New(src Source, in <-chan capture.Packet, prefs *Prefs) Model {
 		options: newOptionsState(),
 		src:     src,
 		in:      in,
-		list:    packetList{cols: columns(100), focused: true},
+		list:    packetList{cols: columns(100, src.HasProcesses()), focused: true},
 		detail:  viewport.New(0, 0),
 		follow:  true,
 		counts:  map[string]int{},
@@ -124,27 +124,25 @@ func tick() tea.Cmd {
 func (m Model) Init() tea.Cmd { return tick() }
 
 // columns returns the packet list's columns sized for a terminal that is
-// width cells wide. No., Time, Proto and Len have fixed widths; Source and
-// Destination share a quarter each of what's left, between 12 and 40; Info
-// takes the rest, but never less than 10.
-func columns(width int) []column {
-	const (
-		no, ts, proto, length = 7, 11, 10, 6
-		ncols                 = 7
-	)
+// width cells wide, with a Process column if processes is true. No., Time,
+// Proto and Len have fixed widths; Process gets an eighth of the width,
+// between 10 and 20; Source and Destination share a quarter each of what's
+// left, between 12 and 40; Info takes the rest, but never less than 10.
+func columns(width int, processes bool) []column {
+	const no, ts, proto, length = 7, 11, 10, 6
+	ncols, process := 7, 0
+	if processes {
+		ncols, process = 8, clamp(width/8, 10, 20)
+	}
 	// Each cell has one column of padding on either side.
-	rest := width - (no + ts + proto + length) - 2*ncols
+	rest := width - (no + ts + proto + length + process) - 2*ncols
 	addr := clamp(rest/4, 12, 40)
 	info := max(rest-2*addr, 10)
-	return []column{
-		{"No.", no},
-		{"Time", ts},
-		{"Source", addr},
-		{"Destination", addr},
-		{"Proto", proto},
-		{"Len", length},
-		{"Info", info},
+	cols := []column{{"No.", no}, {"Time", ts}, {"Source", addr}, {"Destination", addr}, {"Proto", proto}}
+	if processes {
+		cols = append(cols, column{"Process", process})
 	}
+	return append(cols, column{"Len", length}, column{"Info", info})
 }
 
 // Update implements tea.Model. It handles msg, which is a window resize, a
@@ -155,7 +153,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
-		m.list.SetColumns(columns(m.width))
+		m.list.SetColumns(columns(m.width, m.src.HasProcesses()))
 		m.layout()
 		return m, nil
 
@@ -176,6 +174,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case tea.KeyMsg:
 		return m.handleKey(msg)
+
+	case tea.MouseMsg:
+		return scrollWheel(m, msg)
 	}
 	if m.mode == modeSave || m.mode == modeFilter {
 		var cmd tea.Cmd
@@ -382,13 +383,12 @@ func (m *Model) appendPackets(batch []capture.Packet) {
 		m.total++
 		m.bytes += p.Length
 		m.counts[category(p)]++
-		r := row{class: p.Class, ports: [2]uint16{p.SrcPort, p.DstPort}, proto: p.Proto, cells: []string{
-			fmt.Sprint(p.No),
-			fmt.Sprintf("%.6f", p.Time.Sub(m.start).Seconds()),
-			p.Src, p.Dst, p.Proto,
-			fmt.Sprint(p.Length),
-			p.Info,
-		}}
+		cells := []string{fmt.Sprint(p.No), fmt.Sprintf("%.6f", p.Time.Sub(m.start).Seconds()), p.Src, p.Dst, p.Proto}
+		if m.src.HasProcesses() {
+			cells = append(cells, p.Process)
+		}
+		cells = append(cells, fmt.Sprint(p.Length), p.Info)
+		r := row{class: p.Class, ports: [2]uint16{p.SrcPort, p.DstPort}, proto: p.Proto, process: p.Process, cells: cells}
 		m.packets = append(m.packets, p)
 		m.rows = append(m.rows, r)
 		if m.filter.Match(p) {

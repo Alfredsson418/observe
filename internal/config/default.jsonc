@@ -63,18 +63,22 @@
   ],
 
   // Rows to colour with a palette colour, beating the kinds of traffic
-  // above. Each rule matches either a TCP/UDP port, in either direction:
-  //   { "port": 8080, "colour": "green" }
-  // or a service, as named in the Proto column (any case), e.g. SSH, DNS,
-  // TLS, ICMP, or a name from port_names:
-  //   { "service": "SSH", "colour": "blue" }
+  // above. Each rule matches one of:
+  //   a TCP/UDP port, in either direction:
+  //     { "port": 8080, "colour": "green" }
+  //   the program on this machine that sent or receives the packet, by
+  //   part of its name (any case; live captures only):
+  //     { "process": "chrome", "colour": "blue" }
+  //   the name in the Proto column (any case), e.g. SSH, DNS, ICMP, or a
+  //   name from port_names:
+  //     { "protocol": "SSH", "colour": "cyan" }
   // The first rule that matches a packet wins. Add, recolour and remove
   // rules in the popup, or here.
   "colour_rules": [],
 
   // Names for ports that win over /etc/services, whose names are less useful
-  // in a packet list (53 is "domain" there). Names here become services that
-  // colour rules can match. Listing port_names replaces this whole list.
+  // in a packet list (53 is "domain" there). Names here show in the Proto
+  // column, so "protocol" colour rules can match them. Listing port_names replaces this whole list.
   "port_names": {
     "53": "DNS",
     "67": "DHCP",

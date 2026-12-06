@@ -206,7 +206,8 @@ func dnsInfo(d *layers.DNS) string {
 }
 
 // Details decodes p.Data again and returns a multi-line description for the
-// detail pane: a frame header line, then each protocol layer with its main
+// detail pane: a frame header line and the process, if known, then each
+// protocol layer with its main
 // fields, then any decode error. It never fails; bytes it can't decode are
 // reported in the text.
 func (p Packet) Details() string {
@@ -214,6 +215,9 @@ func (p Packet) Details() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Frame %d: %d bytes on wire, %d captured, %s\n",
 		p.No, p.Length, len(p.Data), p.Time.Format("2006-01-02 15:04:05.000000"))
+	if p.Process != "" {
+		fmt.Fprintf(&b, "Process: %s (pid %d)\n", p.Process, p.PID)
+	}
 
 	for _, l := range pkt.Layers() {
 		fmt.Fprintf(&b, "\n▸ %s\n", l.LayerType())

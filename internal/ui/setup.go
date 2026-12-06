@@ -44,7 +44,7 @@ type Setup struct {
 func NewSetup(devices []capture.Device, open Opener, prefs *Prefs) Setup {
 	ti := textinput.New()
 	ti.Prompt = ""
-	ti.Placeholder = "BPF expression, e.g. tcp port 443 (empty captures everything)"
+	ti.Placeholder = "BPF, e.g. tcp port 443 or process chrome (empty captures everything)"
 	ti.CharLimit = 512
 	return Setup{
 		devices: devices,
@@ -72,6 +72,8 @@ func (s Setup) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return s, nil
 	case tea.KeyMsg:
 		return s.handleKey(msg)
+	case tea.MouseMsg:
+		return scrollWheel(s, msg)
 	}
 	var cmd tea.Cmd
 	s.filter, cmd = s.filter.Update(msg)

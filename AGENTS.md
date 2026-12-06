@@ -27,7 +27,11 @@ internal/capture/
   globals.go                fixed values: snapshot lengths, read timeout, services path
   services.go               PortNames: port → name from overrides, then /etc/services
   save.go                   WritePcap: save packets to a new pcap file (never overwrites)
-  filter.go                 DisplayFilter: BPF matched against held packets (nil matches all)
+  filter.go                 DisplayFilter: a filter matched against held packets (nil matches all)
+  expr.go                   filter syntax: BPF plus "process NAME" and "pid N"; kernel() splits off plain BPF
+internal/procs/
+  procs.go                  Watcher: polls lsof, maps local ports to processes (Table)
+  globals.go                RefreshInterval
 internal/config/
   default.jsonc             every default setting; embedded, and written out as the user's file
   config.go                 Config: Load (merges the file over the defaults), Validate, Save, Path
@@ -51,9 +55,12 @@ start a capture through `ui.Start`, and both choose the default interface with
 `capture.DefaultIndex`. Both load the settings with `loadPrefs` in `main.go`
 and pass the same `*ui.Prefs` to `Start` and `NewSetup`.
 
-Packages depend one way only: `main` → `ui` → `capture` and `config`;
-`config` imports nothing of ours, and `capture` must not import `ui` or
-`config` (tests aside). The UI gets packets as `capture.Packet` values and
+Packages depend one way only: `main` → `ui` → `capture` and `config`, and
+`main` → `procs`; `config` and `procs` import nothing of ours, and `capture`
+must not import `ui`, `config` or `procs` (tests aside). `capture` gets
+processes through its `ProcessFinder` interface, which `*procs.Watcher`
+satisfies; `main` starts the one watcher and passes it in
+`capture.Options`. The UI gets packets as `capture.Packet` values and
 reaches the capture only through the `ui.Source` interface, which
 `*capture.Source` satisfies; how a capture is opened stays in `main`
 (`liveOpener`, `ui.Opener`). Keep it that way: no package-level state that
@@ -148,6 +155,13 @@ own file, like `filter.go` or `leave.go`.
   `addRuleRow`, not fixed numbers. Rows with a text field (the filter and
   add-rule rows) take letters as text, so only arrows, tab and esc move or
   close there.
+- **Terminals differ; don't depend on them.** observe asks the terminal for
+  its background colour in `run` (main.go) before Bubble Tea starts, because
+  asked later the answer races the key reader (macOS Terminal is slow enough
+  to show it). The mouse wheel is read by observe and turned into arrow keys
+  by `scrollWheel` (mouse.go): every screen's `Update` must pass
+  `tea.MouseMsg` to it. macOS Terminal never sends PgUp/PgDn/Home/End, so
+  every action on those keys needs a letter key too.
 - **New keys:** handle them in that screen's `handleKey`, add them to its
   `helpLine()`, the README key table, and `model_test.go` or `setup_test.go`.
 - **The way out must always be visible.** The packet view's help line is

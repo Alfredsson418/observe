@@ -24,6 +24,8 @@ const (
 	// packetBuffer is how many packets the capture goroutine can queue
 	// between ticks before it waits.
 	packetBuffer = 4096
+	// wheelLines is how many rows one tick of the mouse wheel moves.
+	wheelLines = 3
 )
 
 // The UI's own colours, as ANSI 256-colour numbers. Each is used by several

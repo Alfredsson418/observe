@@ -21,38 +21,48 @@ type column struct {
 }
 
 // row is one line of the packet list: the text of each column, and the
-// packet's class, TCP/UDP ports (0 if none) and Proto name, which pick its
-// colour.
+// packet's class, TCP/UDP ports (0 if none), Proto name and process, which
+// pick its colour.
 type row struct {
-	cells []string
-	class capture.Class
-	ports [2]uint16
-	proto string
+	cells   []string
+	class   capture.Class
+	ports   [2]uint16
+	proto   string
+	process string
 }
 
-// colourRule colours rows with the packetList's palette[colour]. It matches
-// rows whose source or destination port is port or, if port is 0, whose
-// Proto name is service, compared without case.
+// colourRule colours rows with the packetList's palette[colour]. Exactly
+// one of its matchers is set: port matches rows with that source or
+// destination port; protocol matches the Proto name, compared without case;
+// process matches rows whose process name contains it, without case.
 type colourRule struct {
-	port    uint16
-	service string
-	colour  int
+	port     uint16
+	protocol string
+	process  string
+	colour   int
 }
 
 // matches reports whether rule r applies to row.
 func (r colourRule) matches(row row) bool {
-	if r.port != 0 {
+	switch {
+	case r.port != 0:
 		return row.ports[0] == r.port || row.ports[1] == r.port
+	case r.protocol != "":
+		return strings.EqualFold(row.proto, r.protocol)
 	}
-	return strings.EqualFold(row.proto, r.service)
+	return row.process != "" && strings.Contains(strings.ToLower(row.process), strings.ToLower(r.process))
 }
 
-// String names what r matches, e.g. "port 8080" or "SSH", for the popup.
+// String names what r matches, e.g. "port 8080", "proto SSH" or "process
+// chrome", for the popup.
 func (r colourRule) String() string {
-	if r.port != 0 {
+	switch {
+	case r.port != 0:
 		return fmt.Sprintf("port %d", r.port)
+	case r.protocol != "":
+		return "proto " + r.protocol
 	}
-	return r.service
+	return "process " + r.process
 }
 
 // paletteColour is one named colour from the config's palette.
@@ -151,7 +161,7 @@ func (l *packetList) applyConfig(cfg config.Config) {
 	l.rules = nil
 	for _, pc := range cfg.Rules {
 		if i, ok := index[pc.Colour]; ok {
-			l.rules = append(l.rules, colourRule{port: uint16(pc.Port), service: pc.Service, colour: i})
+			l.rules = append(l.rules, colourRule{port: uint16(pc.Port), protocol: pc.Protocol, process: pc.Process, colour: i})
 		}
 	}
 }
@@ -172,7 +182,7 @@ func (l *packetList) toConfig(base config.Config) config.Config {
 	}
 	out.Rules = []config.Rule{}
 	for _, r := range l.rules {
-		out.Rules = append(out.Rules, config.Rule{Port: int(r.port), Service: r.service, Colour: l.palette[r.colour].name})
+		out.Rules = append(out.Rules, config.Rule{Port: int(r.port), Protocol: r.protocol, Process: r.process, Colour: l.palette[r.colour].name})
 	}
 	return out
 }

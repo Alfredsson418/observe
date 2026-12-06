@@ -190,3 +190,50 @@ func TestDisplayFilterSurvivesTrim(t *testing.T) {
 		}
 	}
 }
+
+// TestProcesses checks that a capture that knows processes shows a Process
+// column, filters and colours by process, and that one that doesn't refuses
+// a process filter instead of hiding everything.
+func TestProcesses(t *testing.T) {
+	src := newFakeSource("en0", "")
+	src.procs = true
+	ch := make(chan capture.Packet, 10)
+	m := send(New(src, ch, nil), tea.WindowSizeMsg{Width: 140, Height: 30})
+	for i, name := range []string{"Google Chrome Helper", "curl", ""} {
+		p := makePacket(t, i+1, false)
+		p.Process, p.PID = name, 100+i
+		ch <- p
+	}
+	m = send(m, tickMsg{})
+	view := m.View()
+	if !containsAll(view, "Process", "Google Chrome", "curl") {
+		t.Fatalf("the list should show a Process column:\n%s", view)
+	}
+
+	if m = setFilter(t, m, "process chrome or process CURL"); len(m.shown) != 2 {
+		t.Fatalf("process filter shows %d packets, want 2", len(m.shown))
+	}
+	if m = setFilter(t, m, "tcp and not process chrome"); len(m.shown) != 2 {
+		t.Fatalf("negated process filter shows %d packets, want 2 (curl and the unknown one)", len(m.shown))
+	}
+
+	l := defaultList(nil)
+	l.rules = []colourRule{{process: "chrome", colour: 4}}
+	style, ok := l.rowStyle(m.rows[0])
+	if !ok || style.GetForeground() != l.palette[4].style.GetForeground() {
+		t.Fatal("a process rule should colour that process's rows")
+	}
+	other, _ := l.rowStyle(m.rows[1])
+	if want, _ := l.classStyle(m.rows[1].class); other.GetForeground() != want.GetForeground() {
+		t.Fatal("other processes keep their class colour")
+	}
+
+	file, _ := filterable(t, 2) // a fake live source without processes
+	if strings.Contains(file.View(), "Process") {
+		t.Fatal("no Process column without processes")
+	}
+	file = setFilter(t, file, "process chrome")
+	if file.mode != modeFilter || !strings.Contains(file.filterErr, "doesn't know processes") {
+		t.Fatalf("a process filter should be refused here, got %q", file.filterErr)
+	}
+}

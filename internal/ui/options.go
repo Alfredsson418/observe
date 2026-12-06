@@ -11,7 +11,6 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/Alfredsson418/observe/internal/capture"
 	"github.com/Alfredsson418/observe/internal/config"
 )
 
@@ -32,7 +31,7 @@ type optionsState struct {
 	field      textinput.Model // the display filter being edited
 	err        string          // why the expression in field doesn't compile
 	status     string          // result of the last filter applied here
-	ruleField  textinput.Model // the port or service being added
+	ruleField  textinput.Model // the port, protocol or process being added
 	ruleErr    string          // why the last rule couldn't be added
 	ruleStatus string          // result of the last colour rule change
 }
@@ -41,15 +40,15 @@ type optionsState struct {
 func newOptionsState() optionsState {
 	ti := textinput.New()
 	ti.Prompt = "› "
-	ti.Placeholder = "e.g. udp port 53 (empty shows all)"
+	ti.Placeholder = "e.g. udp port 53 or process chrome (empty shows all)"
 	ti.CharLimit = 1024
 	ti.Width = 40
 
 	pi := textinput.New()
 	pi.Prompt = ""
-	pi.Placeholder = "port or service"
-	pi.CharLimit = 24
-	pi.Width = 16
+	pi.Placeholder = "port, process or proto:NAME"
+	pi.CharLimit = 64
+	pi.Width = 28
 	return optionsState{field: ti, ruleField: pi}
 }
 
@@ -109,7 +108,7 @@ func (m Model) handleOptionsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		var cmd tea.Cmd
 		m.options.field, cmd = m.options.field.Update(msg)
 		m.options.err, m.options.status = "", ""
-		if _, err := capture.NewDisplayFilter(m.options.field.Value(), m.src.LinkType()); err != nil {
+		if _, err := m.compileFilter(m.options.field.Value()); err != nil {
 			m.options.err = err.Error()
 		}
 		return m, cmd
@@ -145,17 +144,13 @@ func (m Model) handleOptionsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 }
 
 // handleAddRuleKey handles key press msg on the add-rule row: enter adds a
-// rule for the typed port or service, and other keys edit the text. Only
-// characters a port or service name can hold are typed; others, such as
-// spaces, are ignored. Letters are text here, so only the arrow keys, tab
-// and esc (handled by handleOptionsKey) move or close. It returns the next
-// model and command.
+// rule for the typed port, process or protocol, and other keys, spaces
+// included (process names can have them), edit the text. Letters are text
+// here, so only the arrow keys, tab and esc (handled by handleOptionsKey)
+// move or close. It returns the next model and command.
 func (m Model) handleAddRuleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if msg.String() == "enter" {
 		m.addRule()
-		return m, nil
-	}
-	if msg.Type == tea.KeySpace || msg.Type == tea.KeyRunes && !config.ServicePattern.MatchString("a"+string(msg.Runes)) {
 		return m, nil
 	}
 	var cmd tea.Cmd
@@ -211,12 +206,12 @@ func (m *Model) toggleOption(row int) {
 }
 
 // addRule adds a colour rule for what is typed on the add-rule row: a
-// number is a port, anything else a service name, matched against the Proto
-// column without case. The rule gets the first palette colour no rule uses
+// number is a port, "proto:NAME" a protocol matched against the Proto column
+// without case, and anything else part of a process name. The rule gets the first palette colour no rule uses
 // yet (or the next one in turn once all are used), and the field is
 // cleared. The highlight stays on the add-rule row so more can be added. If
-// the text is empty, not a port from 1 to 65535, or already has a rule, it
-// records why instead. It returns nothing.
+// the text is empty, not a port from 1 to 65535, not a protocol name, or
+// already has a rule, it records why instead. It returns nothing.
 func (m *Model) addRule() {
 	text := strings.TrimSpace(m.options.ruleField.Value())
 	var r colourRule
@@ -226,12 +221,18 @@ func (m *Model) addRule() {
 			return
 		}
 		r.port = uint16(port)
+	} else if prefix, name, ok := strings.Cut(text, ":"); ok && strings.EqualFold(prefix, "proto") {
+		r.protocol = strings.TrimSpace(name)
+		if !config.ProtocolPattern.MatchString(r.protocol) {
+			m.options.ruleErr = fmt.Sprintf("%q is not a protocol name, e.g. proto:SSH", r.protocol)
+			return
+		}
 	} else {
-		r.service = text
+		r.process = text
 	}
 	switch {
 	case text == "":
-		m.options.ruleErr = "type a port or a service (e.g. SSH) first"
+		m.options.ruleErr = "type a port, a process or proto:NAME first"
 		return
 	case slices.ContainsFunc(m.list.rules, func(o colourRule) bool { return strings.EqualFold(o.String(), r.String()) }):
 		m.options.ruleErr = r.String() + " already has a colour"
@@ -287,7 +288,7 @@ func (m Model) removeRule() (tea.Model, tea.Cmd) {
 // the display filter, or records why it can't. On success the popup stays
 // open and reports how many packets are shown. It returns nothing.
 func (m *Model) applyOptionsFilter() {
-	f, err := capture.NewDisplayFilter(m.options.field.Value(), m.src.LinkType())
+	f, err := m.compileFilter(m.options.field.Value())
 	if err != nil {
 		m.options.err, m.options.status = err.Error(), ""
 		return
@@ -352,18 +353,18 @@ func (m Model) optionsView() string {
 		add(optFirstClass+i, "  "+check(!m.list.off[c.class])+name)
 	}
 
-	body = append(body, "", popupHeader.Render("Port & service colours")+dim.Render("  either direction; beat the colours above"))
+	body = append(body, "", popupHeader.Render("Port, process & protocol colours")+dim.Render("  beat the colours above"))
 	for i, r := range m.list.rules {
 		swatch := m.list.palette[r.colour].name
 		if !m.list.plain {
 			swatch = m.list.palette[r.colour].style.Render(swatch)
 		}
-		add(firstRuleRow()+i, fmt.Sprintf("  %-14s %s", r, swatch))
+		add(firstRuleRow()+i, fmt.Sprintf("  %-22s %s", r, swatch))
 	}
 	add(m.addRuleRow(), "  + add  "+m.options.ruleField.View())
 	idle = ""
 	if m.options.cursor == m.addRuleRow() {
-		idle = "a port (8080) or a service as in the Proto column (SSH)"
+		idle = "8080 · chrome (part of a process name) · proto:SSH"
 	}
 	note(m.options.ruleErr, m.options.ruleStatus, idle)
 
@@ -386,7 +387,7 @@ func (m Model) optionsHelp() string {
 	case m.options.cursor == optFilter:
 		return "type a filter · enter apply · ↑/↓ move · esc close"
 	case m.options.cursor == m.addRuleRow():
-		return "type a port or service · enter add · ↑/↓ move · esc close"
+		return "type a port, process or proto:NAME · enter add · ↑/↓ move · esc close"
 	case isRule:
 		return "←/→ colour · d remove · ↑/↓ move · esc close"
 	}

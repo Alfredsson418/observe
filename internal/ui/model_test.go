@@ -165,7 +165,7 @@ func TestSaveFile(t *testing.T) {
 	if isQuit(cmd) || !strings.Contains(next.View(), "saved 3 packets") {
 		t.Fatalf("unexpected result:\n%s", next.View())
 	}
-	src, err := capture.OpenFile(path, "", nil)
+	src, err := capture.OpenFile(path, "", capture.Options{})
 	if err != nil {
 		t.Fatalf("saved file can't be read: %v", err)
 	}

@@ -29,6 +29,9 @@ type Source interface {
 	// IsFile reports whether packets come from a file, which ends, rather
 	// than a live interface.
 	IsFile() bool
+	// HasProcesses reports whether packets are tagged with the process on
+	// this machine that sent or receives them.
+	HasProcesses() bool
 }
 
 // Make sure the real capture keeps satisfying Source.

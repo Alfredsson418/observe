@@ -27,10 +27,26 @@ type Packet struct {
 	Transport string // "TCP", "UDP", or "" for neither
 	SrcPort   uint16 // TCP/UDP source port; 0 for other packets
 	DstPort   uint16 // TCP/UDP destination port; 0 for other packets
+	Process   string // name of the local process that sent or receives it; "" if unknown
+	PID       int    // that process's id; 0 if unknown
 	Class     Class  // what kind of traffic this is, for colouring
 	Info      string
 	Data      []byte // captured bytes (may be shorter than Length)
 	LinkType  layers.LinkType
+}
+
+// ProcessFinder finds the process on this machine at either end of a TCP
+// or UDP packet: the sender if src is local, otherwise the receiver. It
+// returns "" and 0 if there is none. procs.Watcher is one.
+type ProcessFinder interface {
+	Process(transport string, src net.IP, srcPort uint16, dst net.IP, dstPort uint16) (name string, pid int)
+}
+
+// Options are the settings for opening a capture. The zero value works.
+type Options struct {
+	Snaplen   int           // live captures: most bytes kept per packet; 0 means DefaultSnaplen
+	Names     *PortNames    // names ports in the Proto column; nil names none
+	Processes ProcessFinder // tags packets with their process; nil tags none
 }
 
 // Source is an open capture on one interface, or a pcap file being read.
@@ -39,6 +55,8 @@ type Source struct {
 	filter string
 	file   bool
 	names  *PortNames
+	procs  ProcessFinder
+	keep   *DisplayFilter // the part of the filter the kernel can't apply; nil keeps all
 
 	handle *pcap.Handle
 	link   layers.LinkType
@@ -55,36 +73,43 @@ func (s *Source) Filter() string { return s.filter }
 // IsFile reports whether s reads a pcap file rather than an interface.
 func (s *Source) IsFile() bool { return s.file }
 
+// HasProcesses reports whether s tags packets with their process.
+func (s *Source) HasProcesses() bool { return s.procs != nil }
+
 // LinkType returns the link-layer type of the packets this source produces,
 // such as Ethernet, which display filters must be compiled for.
 func (s *Source) LinkType() layers.LinkType { return s.link }
 
 // OpenFile opens the pcap or pcapng file at path for reading. If filter is
-// not empty, it is applied as a BPF filter so only matching packets are read.
-// names names ports in the Proto column; nil names none. It returns a Source
-// ready for Run, or an error if the file can't be opened or the filter
-// doesn't compile.
-func OpenFile(path, filter string, names *PortNames) (*Source, error) {
+// not empty, it is applied so only matching packets are read. opt names
+// ports; its Snaplen is not used, and since a file doesn't say which process
+// sent a packet, opt.Processes is normally nil. It returns a Source ready
+// for Run, or an error if the file can't be opened or the filter doesn't
+// compile.
+func OpenFile(path, filter string, opt Options) (*Source, error) {
 	h, err := pcap.OpenOffline(path)
 	if err != nil {
 		return nil, fmt.Errorf("open %s: %w", path, err)
 	}
-	if filter != "" {
-		if err := h.SetBPFFilter(filter); err != nil {
-			h.Close()
-			return nil, fmt.Errorf("invalid filter %q: %w", filter, err)
-		}
+	s := &Source{name: path, filter: filter, file: true, names: opt.Names, procs: opt.Processes, handle: h, link: h.LinkType(), done: make(chan struct{})}
+	if err := s.setFilter(filter); err != nil {
+		h.Close()
+		return nil, err
 	}
-	return &Source{name: path, filter: filter, file: true, names: names, handle: h, link: h.LinkType(), done: make(chan struct{})}, nil
+	return s, nil
 }
 
 // Open starts a live, promiscuous capture on the interface named iface.
 // filter is an optional BPF expression ("" captures everything), and snaplen
-// is the most bytes kept per packet. names names ports in the Proto column;
-// nil names none. It returns a Source ready for Run, or an error if the
-// interface can't be opened (with a hint when the cause is missing
+// is set by opt, along with how ports are named and whether packets are
+// tagged with their process. It returns a Source ready for Run, or an error
+// if the interface can't be opened (with a hint when the cause is missing
 // permissions) or the filter doesn't compile.
-func Open(iface, filter string, snaplen int, names *PortNames) (*Source, error) {
+func Open(iface, filter string, opt Options) (*Source, error) {
+	snaplen := opt.Snaplen
+	if snaplen <= 0 {
+		snaplen = DefaultSnaplen
+	}
 	h, err := pcap.OpenLive(iface, int32(snaplen), true, readTimeout)
 	if err != nil {
 		msg := fmt.Sprintf("open %s: %v", iface, err)
@@ -97,13 +122,39 @@ func Open(iface, filter string, snaplen int, names *PortNames) (*Source, error) 
 		}
 		return nil, errors.New(msg)
 	}
-	if filter != "" {
-		if err := h.SetBPFFilter(filter); err != nil {
-			h.Close()
-			return nil, fmt.Errorf("invalid filter %q: %w", filter, err)
-		}
+	s := &Source{name: iface, filter: filter, names: opt.Names, procs: opt.Processes, handle: h, link: h.LinkType(), done: make(chan struct{})}
+	if err := s.setFilter(filter); err != nil {
+		h.Close()
+		return nil, err
 	}
-	return &Source{name: iface, filter: filter, names: names, handle: h, link: h.LinkType(), done: make(chan struct{})}, nil
+	return s, nil
+}
+
+// setFilter applies the capture filter filter ("" for none). Plain BPF goes
+// to the kernel as it is. A filter with process or pid terms is checked by
+// Run on each packet, after the kernel has dropped what the filter's plain
+// BPF parts rule out. It returns an error, for showing to the user, if the
+// filter doesn't compile, or filters by process when s can't tell
+// processes.
+func (s *Source) setFilter(filter string) error {
+	f, err := NewDisplayFilter(filter, s.link)
+	if err != nil || f == nil {
+		return err
+	}
+	kernel := filter
+	if f.NeedsProcesses() {
+		if s.procs == nil {
+			return errors.New("can't filter by process here: only live captures know which process sent a packet")
+		}
+		s.keep, kernel = f, f.root.kernel()
+	}
+	if kernel == "" {
+		return nil
+	}
+	if err := s.handle.SetBPFFilter(kernel); err != nil {
+		return fmt.Errorf("invalid filter %q: %w", filter, err)
+	}
+	return nil
 }
 
 // Run reads packets and sends each one, summarized, to out. It blocks until
@@ -135,15 +186,20 @@ func (s *Source) Run(out chan<- Packet) {
 			return
 		}
 
-		n++
 		p := Packet{
-			No:       n,
 			Time:     ci.Timestamp,
 			Length:   ci.Length,
 			Data:     data,
 			LinkType: link,
 		}
-		summarize(&p, gopacket.NewPacket(data, link, gopacket.Default), s.names)
+		pkt := gopacket.NewPacket(data, link, gopacket.Default)
+		summarize(&p, pkt, s.names)
+		tagProcess(&p, pkt, s.procs)
+		if !s.keep.Match(p) {
+			continue
+		}
+		n++
+		p.No = n
 
 		select {
 		case out <- p:
@@ -151,6 +207,25 @@ func (s *Source) Run(out chan<- Packet) {
 			return
 		}
 	}
+}
+
+// tagProcess sets p's Process and PID to the local process at either end
+// of pkt, the decoded form of p, as procs finds it. It does nothing if procs
+// is nil or p is not TCP or UDP over IP.
+func tagProcess(p *Packet, pkt gopacket.Packet, procs ProcessFinder) {
+	if procs == nil || p.Transport == "" {
+		return
+	}
+	var src, dst net.IP
+	switch nl := pkt.NetworkLayer().(type) {
+	case *layers.IPv4:
+		src, dst = nl.SrcIP, nl.DstIP
+	case *layers.IPv6:
+		src, dst = nl.SrcIP, nl.DstIP
+	default:
+		return
+	}
+	p.Process, p.PID = procs.Process(p.Transport, src, p.SrcPort, dst, p.DstPort)
 }
 
 // Stop tells Run to finish; Run notices within the 250 ms read timeout. It

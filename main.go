@@ -6,11 +6,14 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 
 	"github.com/Alfredsson418/observe/internal/capture"
 	"github.com/Alfredsson418/observe/internal/config"
+	"github.com/Alfredsson418/observe/internal/procs"
 	"github.com/Alfredsson418/observe/internal/ui"
 )
 
@@ -23,7 +26,7 @@ import (
 // error is printed and exits with status 1.
 func main() {
 	iface := flag.String("i", "", "interface to capture on (default: first non-loopback interface)")
-	filter := flag.String("f", "", `BPF filter, e.g. "tcp port 443" (may also be given as trailing arguments)`)
+	filter := flag.String("f", "", `capture filter, e.g. "tcp port 443" or "process chrome" (may also be given as trailing arguments)`)
 	file := flag.String("r", "", "read packets from a pcap/pcapng file instead of capturing live")
 	list := flag.Bool("l", false, "list available interfaces and exit")
 	snaplen := flag.Int("s", capture.DefaultSnaplen, "snapshot length: max bytes captured per packet")
@@ -54,21 +57,22 @@ func main() {
 	}
 
 	prefs := loadPrefs(*configPath)
-	names := portNames(prefs)
 	if *filter == "" && flag.NArg() > 0 {
 		*filter = strings.Join(flag.Args(), " ")
 	}
+	live := func() capture.Options { return liveOptions(prefs, *snaplen) }
 	var src *capture.Source
 	var err error
 	if *file != "" {
-		src, err = capture.OpenFile(*file, *filter, names)
+		// A file doesn't say which process sent a packet: no watcher.
+		src, err = capture.OpenFile(*file, *filter, capture.Options{Names: portNames(prefs)})
 	} else {
 		if *iface == "" {
 			if *iface, err = capture.DefaultDevice(); err != nil {
 				fail(err)
 			}
 		}
-		src, err = capture.Open(*iface, *filter, *snaplen, names)
+		src, err = capture.Open(*iface, *filter, live())
 	}
 	if err != nil {
 		fail(err)
@@ -77,13 +81,12 @@ func main() {
 		// Going back from a capture started with flags: offer the full
 		// setup screen. If listing fails, it shows "no interfaces found".
 		devs, _ := capture.Devices()
-		return ui.NewSetup(devs, liveOpener(names), prefs)
+		return ui.NewSetup(devs, liveOpener(live()), prefs)
 	}))
 }
 
 // loadPrefs loads the settings file at path, or at config.Path() if path is
-// "". The first time, it writes
-// the default settings there and says so. It returns the settings for the
+// "". The first time, it writes the default settings there and says so. It returns the settings for the
 // UI. If the file is broken it exits with status 1, saying how to fix it; if
 // the defaults can't be written it warns and goes on with them.
 func loadPrefs(path string) *ui.Prefs {
@@ -111,12 +114,43 @@ func portNames(prefs *ui.Prefs) *capture.PortNames {
 	return capture.LoadPortNames(prefs.Config.PortNames, capture.ServicesPath)
 }
 
+// watcher is the process watcher every live capture shares, started by
+// processes on first use; nil if it couldn't start.
+var (
+	watcher     *procs.Watcher
+	watcherOnce sync.Once
+)
+
+// processes returns the process watcher for tagging packets with their
+// process, starting it the first time. If it can't start (no lsof), it
+// warns once on stderr and returns nil, and captures go on without process
+// names.
+func processes() capture.ProcessFinder {
+	watcherOnce.Do(func() {
+		w, err := procs.Start()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "observe:", err)
+			return
+		}
+		watcher = w
+	})
+	if watcher == nil {
+		return nil // a nil *procs.Watcher in the interface would not be nil
+	}
+	return watcher
+}
+
+// liveOptions returns the options for a live capture: up to snaplen bytes
+// per packet, port names from prefs, and packets tagged with their process.
+func liveOptions(prefs *ui.Prefs, snaplen int) capture.Options {
+	return capture.Options{Snaplen: snaplen, Names: portNames(prefs), Processes: processes()}
+}
+
 // liveOpener returns the setup screen's way of starting a capture: a live
-// capture on the chosen interface with the typed BPF filter, keeping up to
-// capture.DefaultSnaplen bytes per packet and naming ports with names.
-func liveOpener(names *capture.PortNames) ui.Opener {
+// capture on the chosen interface with the typed filter, using opt.
+func liveOpener(opt capture.Options) ui.Opener {
 	return func(iface, filter string) (ui.Source, error) {
-		src, err := capture.Open(iface, filter, capture.DefaultSnaplen, names)
+		src, err := capture.Open(iface, filter, opt)
 		if err != nil {
 			return nil, err // not a nil *capture.Source in a non-nil interface
 		}
@@ -133,13 +167,19 @@ func runSetup(prefs *ui.Prefs) {
 	if err != nil {
 		fail(err)
 	}
-	run(ui.NewSetup(devs, liveOpener(portNames(prefs)), prefs))
+	run(ui.NewSetup(devs, liveOpener(liveOptions(prefs, capture.DefaultSnaplen)), prefs))
 }
 
-// run shows model m full-screen until the user quits. It exits with status 1
-// if the terminal UI fails.
+// run shows model m full-screen, with mouse wheel events, until the user
+// quits. It exits with status 1 if the terminal UI fails.
 func run(m tea.Model) {
-	if _, err := tea.NewProgram(m, tea.WithAltScreen()).Run(); err != nil {
+	// Ask the terminal for its background colour now, for the light/dark
+	// row colours. Asked later, on first use, the question races Bubble Tea
+	// for the terminal's input: the answer can arrive as key presses and
+	// keys can be swallowed, which slower terminals such as macOS Terminal
+	// show as arrow keys that misbehave.
+	lipgloss.HasDarkBackground()
+	if _, err := tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion()).Run(); err != nil {
 		fail(err)
 	}
 }
