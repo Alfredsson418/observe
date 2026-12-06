@@ -93,6 +93,7 @@ type Model struct {
 	counts map[string]int
 
 	back          func() tea.Model // builds the setup screen; nil if unavailable
+	prefs         *Prefs           // settings, shared with the setup screen
 	mode          mode
 	after         leaveAction // what to do after the save prompt or confirm
 	input         textinput.Model
@@ -111,11 +112,13 @@ const packetBuffer = 4096
 // Start runs the capture src in a new goroutine and returns the UI showing
 // its packets. back builds the screen that the b key returns to, normally
 // the setup screen; pass nil to disable b. The UI calls src.Stop when the
-// user quits or goes back.
-func Start(src *capture.Source, back func() tea.Model) Model {
+// user quits or goes back. prefs holds the settings the view starts with,
+// and the options popup saves its changes there; nil means the defaults,
+// not saved.
+func Start(src *capture.Source, prefs *Prefs, back func() tea.Model) Model {
 	ch := make(chan capture.Packet, packetBuffer)
 	go src.Run(ch)
-	m := New(src, ch)
+	m := New(src, ch, prefs)
 	m.back = back
 	return m
 }
@@ -123,8 +126,8 @@ func Start(src *capture.Source, back func() tea.Model) Model {
 // New returns the UI for capture source src, which shows the packets that
 // arrive on in. It does not start the capture; use Start for that, or call
 // go src.Run(in) yourself. The UI calls src.Stop when the user quits. The b
-// key is disabled; Start enables it.
-func New(src *capture.Source, in <-chan capture.Packet) Model {
+// key is disabled; Start enables it. prefs is as for Start.
+func New(src *capture.Source, in <-chan capture.Packet, prefs *Prefs) Model {
 	ti := textinput.New()
 	ti.Prompt = ""
 	ti.CharLimit = 1024
@@ -133,11 +136,13 @@ func New(src *capture.Source, in <-chan capture.Packet) Model {
 		options: newOptionsState(),
 		src:     src,
 		in:      in,
-		list:    packetList{cols: columns(100), focused: true, off: map[capture.Class]bool{}},
+		list:    packetList{cols: columns(100), focused: true},
 		detail:  viewport.New(0, 0),
 		follow:  true,
 		counts:  map[string]int{},
+		prefs:   orDefault(prefs),
 	}
+	m.list.applyConfig(m.prefs.Config)
 	return m
 }
 
@@ -192,6 +197,14 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case savedMsg:
 		return m.saved(msg)
+
+	case configSavedMsg:
+		if msg.err != nil {
+			m.notice, m.noticeErr = "settings not saved, they last until you quit: "+msg.err.Error(), true
+		} else {
+			m.notice, m.noticeErr = "settings saved to "+msg.path, false
+		}
+		return m, nil
 
 	case tea.KeyMsg:
 		return m.handleKey(msg)
@@ -521,7 +534,7 @@ func (m *Model) appendPackets(batch []capture.Packet) {
 		m.total++
 		m.bytes += p.Length
 		m.counts[category(p)]++
-		r := row{class: p.Class, cells: []string{
+		r := row{class: p.Class, ports: [2]uint16{p.SrcPort, p.DstPort}, proto: p.Proto, cells: []string{
 			fmt.Sprint(p.No),
 			fmt.Sprintf("%.6f", p.Time.Sub(m.start).Seconds()),
 			p.Src, p.Dst, p.Proto,

@@ -40,12 +40,12 @@ func makePacket(t *testing.T, no int, udp bool) capture.Packet {
 		t.Fatal(err)
 	}
 	data := append([]byte(nil), buf.Bytes()...)
-	proto := "TCP"
+	proto, dst := "TCP", uint16(443)
 	if udp {
-		proto = "UDP"
+		proto, dst = "UDP", 53
 	}
 	return capture.Packet{No: no, Time: time.Unix(0, 0), Length: len(data), Data: data,
-		LinkType: layers.LinkTypeEthernet, Proto: proto, Transport: proto}
+		LinkType: layers.LinkTypeEthernet, Proto: proto, Transport: proto, SrcPort: 50000, DstPort: dst}
 }
 
 // filterable returns a packet view, sized 120x30, backed by an Ethernet file

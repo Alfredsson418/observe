@@ -1,0 +1,332 @@
+// Package config loads and saves observe's settings file. The default
+// settings live in default.jsonc, which is compiled into the binary and
+// written out, comments and all, as the user's config file the first time
+// observe runs, so the file always shows every setting and its value. The
+// file is JSON with comments and trailing commas allowed (see jsonc.go).
+package config
+
+import (
+	"bytes"
+	_ "embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"os/user"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+)
+
+//go:embed default.jsonc
+var defaultJSON []byte
+
+// Colour is how text is drawn: Light is the foreground on light terminal
+// backgrounds and Dark on dark ones; Background, if set, is the same on
+// both. Each is a hex colour ("#ff5f5f") or an ANSI 256-colour number
+// ("203"); empty means the terminal's normal colour.
+type Colour struct {
+	Light      string `json:"light,omitempty"`
+	Dark       string `json:"dark,omitempty"`
+	Background string `json:"background,omitempty"`
+}
+
+// Class is the setting for one kind of traffic: whether its rows are
+// coloured, and with what.
+type Class struct {
+	Enabled bool `json:"enabled"`
+	Colour
+}
+
+// PaletteColour is one named colour that colour rules can use.
+type PaletteColour struct {
+	Name string `json:"name"`
+	Colour
+}
+
+// Rule colours every packet that matches it with the palette colour named
+// Colour. It matches either by Port, a TCP/UDP port in either direction, or
+// by Service, the service or protocol name in the Proto column (compared
+// without case); exactly one of them is set.
+type Rule struct {
+	Port    int    `json:"port,omitempty"`
+	Service string `json:"service,omitempty"`
+	Colour  string `json:"colour"`
+}
+
+// Config is the whole settings file.
+type Config struct {
+	Colours   bool              `json:"colours"`      // colour rows at all
+	Classes   map[string]Class  `json:"classes"`      // by class id, e.g. "tcp_reset"
+	Palette   []PaletteColour   `json:"palette"`      // colours rules can use
+	Rules     []Rule            `json:"colour_rules"` // first match wins
+	PortNames map[uint16]string `json:"port_names"`   // names that beat /etc/services
+}
+
+// Default returns the default settings from default.jsonc. It panics if
+// that file is broken, which the tests rule out.
+func Default() Config {
+	var c Config
+	if err := json.Unmarshal(strip(defaultJSON), &c); err != nil {
+		panic("config: default.jsonc is invalid: " + err.Error())
+	}
+	return c
+}
+
+// DefaultJSON returns the default settings file exactly as shipped, with
+// its comments.
+func DefaultJSON() []byte { return bytes.Clone(defaultJSON) }
+
+// Path returns where the config file lives: $XDG_CONFIG_HOME/observe/
+// config.jsonc if that variable is set, otherwise ~/.config/observe/
+// config.jsonc. Under sudo it uses the invoking user's home rather than
+// root's, so the settings are the same with and without sudo. It returns an
+// error if no home directory can be found.
+func Path() (string, error) {
+	if u := sudoUser(); u != nil {
+		return filepath.Join(u.HomeDir, ".config", "observe", "config.jsonc"), nil
+	}
+	if dir := os.Getenv("XDG_CONFIG_HOME"); dir != "" {
+		return filepath.Join(dir, "observe", "config.jsonc"), nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("can't find your home directory for the config file: %w", err)
+	}
+	return filepath.Join(home, ".config", "observe", "config.jsonc"), nil
+}
+
+// sudoUser returns the user who ran observe through sudo, or nil when not
+// running as root under sudo (or when that user can't be looked up).
+func sudoUser() *user.User {
+	name := os.Getenv("SUDO_USER")
+	if os.Geteuid() != 0 || name == "" || name == "root" {
+		return nil
+	}
+	u, err := user.Lookup(name)
+	if err != nil {
+		return nil
+	}
+	return u
+}
+
+// Load reads the config file at path. Settings missing from the file keep
+// their default values, so files from older versions still work; each entry
+// in "classes" is replaced as a whole, and "port_names", if present,
+// replaces the default list. Comments and trailing commas are allowed. If
+// the file doesn't exist it writes the defaults there, with their comments,
+// and reports created as true; if that write fails it
+// still returns the defaults, along with the error. It returns an error,
+// naming the file and line where possible, if the file can't be read, isn't
+// valid JSON, has unknown settings, or fails Validate with classIDs.
+func Load(path string, classIDs []string) (cfg Config, created bool, err error) {
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return Default(), true, Save(path, Default())
+	}
+	if err != nil {
+		return Config{}, false, err
+	}
+
+	plain := strip(data) // same offsets as data, so lineOf still works
+	cfg = Default()
+	var keys map[string]json.RawMessage
+	if json.Unmarshal(plain, &keys) == nil && keys["port_names"] != nil {
+		cfg.PortNames = nil // the file's list is the whole list
+	}
+	dec := json.NewDecoder(bytes.NewReader(plain))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&cfg); err != nil {
+		return Config{}, false, fmt.Errorf("%s%s: %w", path, lineOf(plain, err), err)
+	}
+	if err := cfg.Validate(classIDs); err != nil {
+		return Config{}, false, fmt.Errorf("%s: %w", path, err)
+	}
+	return cfg, false, nil
+}
+
+// lineOf returns ":N", the line in data where the JSON error err, from a
+// json.Decoder reading data, happened, or "" if err doesn't say where.
+func lineOf(data []byte, err error) string {
+	var offset int64 = -1
+	var syntax *json.SyntaxError
+	var typ *json.UnmarshalTypeError
+	switch {
+	case errors.As(err, &syntax):
+		offset = syntax.Offset
+	case errors.As(err, &typ):
+		offset = typ.Offset
+	}
+	if offset >= 0 {
+		// A Decoder counts from the first non-space byte, and the blanked
+		// comments at the top of a file are spaces.
+		offset += int64(skipSpace(data, 0))
+	}
+	if offset < 0 || offset > int64(len(data)) {
+		return ""
+	}
+	return ":" + strconv.Itoa(1+bytes.Count(data[:offset], []byte("\n")))
+}
+
+// ServicePattern matches the service names colour rules accept: what the
+// Proto column can show, such as SSH, HTTP-ALT or mDNS.
+var ServicePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]*$`)
+
+// colourPattern matches the colour values lipgloss understands: an ANSI
+// colour number or a #rrggbb hex colour.
+var colourPattern = regexp.MustCompile(`^(\d{1,3}|#[0-9a-fA-F]{6})$`)
+
+// check returns an error if any of c's values is neither empty nor a colour
+// lipgloss understands, naming where with what.
+func (c Colour) check(what string) error {
+	for field, v := range map[string]string{"light": c.Light, "dark": c.Dark, "background": c.Background} {
+		if v == "" {
+			continue
+		}
+		n, err := strconv.Atoi(v)
+		if !colourPattern.MatchString(v) || (err == nil && n > 255) {
+			return fmt.Errorf("%s: %s colour %q should be a number from 0 to 255 or #rrggbb", what, field, v)
+		}
+	}
+	return nil
+}
+
+// Validate checks c for mistakes a user could make when editing the file:
+// classes not in classIDs, bad colour values, an empty or ambiguous palette,
+// and colour rules that don't have exactly one of port and service, have a
+// bad port or service name, repeat an earlier rule, or use a colour name not
+// in the palette. It returns the first problem found, or nil.
+func (c Config) Validate(classIDs []string) error {
+	known := map[string]bool{}
+	for _, id := range classIDs {
+		known[id] = true
+	}
+	for id, cl := range c.Classes {
+		if !known[id] {
+			return fmt.Errorf("unknown class %q in classes; known classes are %v", id, classIDs)
+		}
+		if err := cl.check("class " + id); err != nil {
+			return err
+		}
+	}
+
+	if len(c.Palette) == 0 {
+		return errors.New("palette needs at least one colour")
+	}
+	names := map[string]bool{}
+	for _, p := range c.Palette {
+		if p.Name == "" || names[p.Name] {
+			return fmt.Errorf("palette: every colour needs a different, non-empty name (problem: %q)", p.Name)
+		}
+		names[p.Name] = true
+		if err := p.check("palette " + p.Name); err != nil {
+			return err
+		}
+	}
+
+	seen := map[string]bool{}
+	for _, r := range c.Rules {
+		what := fmt.Sprintf("port %d", r.Port)
+		if r.Service != "" {
+			what = "service " + r.Service
+		}
+		switch {
+		case (r.Port == 0) == (r.Service == ""):
+			return fmt.Errorf("colour_rules: each rule needs a port or a service, not both (problem: %+v)", r)
+		case r.Service == "" && (r.Port < 1 || r.Port > 65535):
+			return fmt.Errorf("colour_rules: %d is not a port; use 1 to 65535", r.Port)
+		case r.Service != "" && !ServicePattern.MatchString(r.Service):
+			return fmt.Errorf("colour_rules: %q is not a service name; use letters, digits, - _ . and +", r.Service)
+		case seen[strings.ToLower(what)]:
+			return fmt.Errorf("colour_rules: %s is listed twice", what)
+		case !names[r.Colour]:
+			return fmt.Errorf("colour_rules: %s uses colour %q, which is not in palette", what, r.Colour)
+		}
+		seen[strings.ToLower(what)] = true
+	}
+	return nil
+}
+
+// Save writes c to path, creating missing directories. If the file exists,
+// only the values that differ from c are rewritten, so the user's comments
+// and layout survive; otherwise it starts from default.jsonc, with its
+// comments. It writes to a temporary file first and renames it into place,
+// so a failed write never leaves a half-written config. Under sudo, the
+// directories it creates and the file are given to the invoking user, so
+// they stay editable without sudo. It returns an error if any step fails,
+// including when the existing file isn't valid.
+func Save(path string, c Config) error {
+	base, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		base, err = defaultJSON, nil
+	}
+	if err != nil {
+		return err
+	}
+	want, err := json.Marshal(c)
+	if err != nil {
+		return err
+	}
+	tree, err := decodeOrdered(want)
+	if err != nil {
+		return err
+	}
+	data, err := patch(base, tree)
+	if err != nil {
+		return fmt.Errorf("can't update %s: %w", path, err)
+	}
+
+	created, err := mkdirAll(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".config-*.jsonc")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name()) // no-op after a successful rename
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Chmod(tmp.Name(), 0o644); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp.Name(), path); err != nil {
+		return err
+	}
+	giveToSudoUser(append(created, path)...)
+	return nil
+}
+
+// mkdirAll creates dir and any missing parents, like os.MkdirAll, and
+// returns the directories it created, outermost first.
+func mkdirAll(dir string) ([]string, error) {
+	var missing []string
+	for d := dir; ; d = filepath.Dir(d) {
+		if _, err := os.Stat(d); err == nil || d == filepath.Dir(d) {
+			break
+		}
+		missing = append([]string{d}, missing...)
+	}
+	return missing, os.MkdirAll(dir, 0o755)
+}
+
+// giveToSudoUser changes the owner of each of paths to the user who ran
+// observe through sudo. It does nothing when not running as root under
+// sudo, and ignores failures: the files still work, just owned by root.
+func giveToSudoUser(paths ...string) {
+	uid, err1 := strconv.Atoi(os.Getenv("SUDO_UID"))
+	gid, err2 := strconv.Atoi(os.Getenv("SUDO_GID"))
+	if os.Geteuid() != 0 || err1 != nil || err2 != nil {
+		return
+	}
+	for _, p := range paths {
+		_ = os.Chown(p, uid, gid)
+	}
+}

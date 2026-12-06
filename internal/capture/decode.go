@@ -76,8 +76,8 @@ func classify(p *Packet, pkt gopacket.Packet) Class {
 	return ClassOther
 }
 
-// summarize fills in p's list columns (Src, Dst, Proto, Transport and Info)
-// and its Class from pkt, the decoded form of p.Data. Each layer it recognizes overrides
+// summarize fills in p's list columns (Src, Dst, Proto, Transport and Info),
+// its TCP/UDP ports and its Class from pkt, the decoded form of p.Data. Each layer it recognizes overrides
 // the less specific one before it, so a DNS packet ends up as "DNS" rather
 // than "UDP" or "IPv4". It changes p in place and returns nothing.
 func summarize(p *Packet, pkt gopacket.Packet) {
@@ -116,6 +116,7 @@ func summarize(p *Packet, pkt gopacket.Packet) {
 	switch tl := pkt.TransportLayer().(type) {
 	case *layers.TCP:
 		p.Proto, p.Transport = "TCP", "TCP"
+		p.SrcPort, p.DstPort = uint16(tl.SrcPort), uint16(tl.DstPort)
 		if n := portName(uint16(tl.SrcPort), uint16(tl.DstPort), "tcp"); n != "" {
 			p.Proto = n
 		}
@@ -124,6 +125,7 @@ func summarize(p *Packet, pkt gopacket.Packet) {
 			tl.SrcPort, tl.DstPort, tcpFlags(tl), tl.Seq, tl.Ack, tl.Window, len(tl.Payload))
 	case *layers.UDP:
 		p.Proto, p.Transport = "UDP", "UDP"
+		p.SrcPort, p.DstPort = uint16(tl.SrcPort), uint16(tl.DstPort)
 		if n := portName(uint16(tl.SrcPort), uint16(tl.DstPort), "udp"); n != "" {
 			p.Proto = n
 		}

@@ -14,16 +14,10 @@ var ServicesPath = "/etc/services"
 
 // Overrides name ports regardless of transport and take priority over the
 // services database, where the official name is less useful in a packet list
-// (e.g. 53 is "domain" and 67/68 are "bootps"/"bootpc").
-var Overrides = map[uint16]string{
-	53:   "DNS",
-	67:   "DHCP",
-	68:   "DHCP",
-	443:  "TLS",
-	853:  "DoT",
-	5353: "mDNS",
-	8443: "TLS",
-}
+// (e.g. 53 is "domain" and 67/68 are "bootps"/"bootpc"). It is empty here:
+// the values come from the "port_names" setting in the config file, which
+// main copies in before capturing.
+var Overrides = map[uint16]string{}
 
 type portKey struct {
 	port  uint16

@@ -57,7 +57,7 @@ func emptyPcap(t *testing.T) string {
 // TestSetupNavigation checks the default selection and that moving through
 // the list stops at both ends.
 func TestSetupNavigation(t *testing.T) {
-	var m tea.Model = NewSetup(testDevices, nil)
+	var m tea.Model = NewSetup(testDevices, nil, nil)
 	m, _ = m.Update(tea.WindowSizeMsg{Width: 80, Height: 20})
 	if c := m.(Setup).cursor; c != 1 {
 		t.Fatalf("default cursor = %d, want 1 (en0)", c)
@@ -82,7 +82,7 @@ func TestSetupScrollsLongList(t *testing.T) {
 	for _, n := range typeText("abcdefghijklmnopqrst") {
 		devs = append(devs, capture.Device{Name: "if-" + n})
 	}
-	var m tea.Model = NewSetup(devs, nil)
+	var m tea.Model = NewSetup(devs, nil, nil)
 	m, _ = m.Update(tea.WindowSizeMsg{Width: 80, Height: 10})
 	m, _ = press(m, "G")
 	v := m.View()
@@ -100,7 +100,7 @@ func TestSetupFilterEditing(t *testing.T) {
 		gotIface, gotFilter = iface, filter
 		return nil, errors.New("permission denied")
 	}
-	var m tea.Model = NewSetup(testDevices, open)
+	var m tea.Model = NewSetup(testDevices, open, nil)
 	m, _ = m.Update(tea.WindowSizeMsg{Width: 80, Height: 20})
 
 	m, _ = press(m, "/")
@@ -134,7 +134,7 @@ func TestSetupStartsCapture(t *testing.T) {
 	path := emptyPcap(t)
 	open := func(_, filter string) (*capture.Source, error) { return capture.OpenFile(path, filter) }
 
-	var m tea.Model = NewSetup(testDevices, open)
+	var m tea.Model = NewSetup(testDevices, open, nil)
 	m, _ = m.Update(tea.WindowSizeMsg{Width: 100, Height: 24})
 	m, cmd := press(m, "enter")
 
@@ -153,7 +153,7 @@ func TestSetupStartsCapture(t *testing.T) {
 
 // TestSetupQuit checks that q quits from the list.
 func TestSetupQuit(t *testing.T) {
-	_, cmd := press(NewSetup(testDevices, nil), "q")
+	_, cmd := press(NewSetup(testDevices, nil, nil), "q")
 	if cmd == nil {
 		t.Fatal("q returned no command")
 	}

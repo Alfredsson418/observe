@@ -1,0 +1,234 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+// ids is the class list the tests validate against; it matches the ui
+// package's classes.
+var ids = []string{"tcp", "tls", "http", "tcp_control", "tcp_reset", "udp", "dns", "icmp", "icmp_error", "arp", "malformed"}
+
+// TestDefaultIsValid checks that default.jsonc parses, passes validation and
+// has an entry for every class.
+func TestDefaultIsValid(t *testing.T) {
+	d := Default()
+	if err := d.Validate(ids); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range ids {
+		if _, ok := d.Classes[id]; !ok {
+			t.Errorf("default.jsonc has no entry for class %q", id)
+		}
+	}
+	if !d.Colours || d.PortNames[53] != "DNS" || len(d.Rules) != 0 {
+		t.Errorf("unexpected defaults: %+v", d)
+	}
+}
+
+// TestLoadCreatesDefaults checks that a missing file is created, in missing
+// directories, holding exactly the defaults.
+func TestLoadCreatesDefaults(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "new", "dir", "config.jsonc")
+	cfg, created, err := Load(path, ids)
+	if err != nil || !created {
+		t.Fatalf("created=%v err=%v", created, err)
+	}
+	if !reflect.DeepEqual(cfg, Default()) {
+		t.Fatal("a new config should hold the defaults")
+	}
+	if data, _ := os.ReadFile(path); string(data) != string(DefaultJSON()) {
+		t.Fatal("a new config should be default.jsonc exactly, comments included")
+	}
+	again, created, err := Load(path, ids)
+	if err != nil || created || !reflect.DeepEqual(again, Default()) {
+		t.Fatalf("reading the written file back: created=%v err=%v", created, err)
+	}
+}
+
+// TestLoadKeepsDefaultsForMissingSettings checks that a partial file only
+// overrides what it sets.
+func TestLoadKeepsDefaultsForMissingSettings(t *testing.T) {
+	path := writeFile(t, `{
+		"colours": false,
+		"classes": { "dns": { "enabled": false, "light": "1", "dark": "2" } },
+		"colour_rules": [ { "port": 8080, "colour": "green" } ]
+	}`)
+	cfg, created, err := Load(path, ids)
+	if err != nil || created {
+		t.Fatalf("created=%v err=%v", created, err)
+	}
+	if cfg.Colours || cfg.Classes["dns"].Enabled || cfg.Classes["dns"].Dark != "2" {
+		t.Errorf("file settings not applied: %+v", cfg)
+	}
+	if cfg.Classes["tcp"] != Default().Classes["tcp"] || len(cfg.Palette) != len(Default().Palette) {
+		t.Error("settings missing from the file should keep their defaults")
+	}
+	if len(cfg.Rules) != 1 || cfg.Rules[0].Port != 8080 {
+		t.Errorf("colour rules: %+v", cfg.Rules)
+	}
+	if len(cfg.PortNames) != len(Default().PortNames) {
+		t.Error("without port_names in the file, the default names should stay")
+	}
+}
+
+// TestLoadComments checks that comments and trailing commas are allowed,
+// that "//" inside strings is kept, and that port_names in the file replaces
+// the default list.
+func TestLoadComments(t *testing.T) {
+	path := writeFile(t, `// my settings
+	{
+		/* off for now */ "colours": false, // trailing comment
+		"port_names": { "8080": "http://proxy", },
+		"colour_rules": [
+			{ "service": "ssh", "colour": "blue", },
+		],
+	}`)
+	cfg, _, err := Load(path, ids)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Colours || cfg.PortNames[8080] != "http://proxy" || len(cfg.Rules) != 1 || cfg.Rules[0].Service != "ssh" {
+		t.Errorf("settings not read: %+v", cfg)
+	}
+	if _, ok := cfg.PortNames[53]; ok {
+		t.Error("port_names in the file should replace the defaults, not add to them")
+	}
+}
+
+// TestLoadErrors checks that broken files are reported with the file, the
+// line where possible and the problem, and are never overwritten.
+func TestLoadErrors(t *testing.T) {
+	tests := []struct{ name, body, want string }{
+		{"syntax", "{\n  \"colours\": true,\n  oops\n}", "config.json:3:"},
+		{"wrong type", "{\n\n  \"colours\": \"yes\"\n}", "config.json:3:"},
+		{"unknown setting", `{"colors": true}`, `unknown field "colors"`},
+		{"unknown class", `{"classes": {"ftp": {"enabled": true}}}`, `unknown class "ftp"`},
+		{"bad colour", `{"classes": {"tcp": {"enabled": true, "dark": "300"}}}`, "0 to 255 or #rrggbb"},
+		{"bad hex", `{"classes": {"tcp": {"enabled": true, "dark": "#12345"}}}`, "0 to 255 or #rrggbb"},
+		{"line after comments", "// note\n// note\n{\n  \"colours\": 1\n}", "config.json:4:"},
+		{"empty palette", `{"palette": []}`, "at least one colour"},
+		{"duplicate palette name", `{"palette": [{"name": "a"}, {"name": "a"}]}`, "different, non-empty name"},
+		{"no port or service", `{"colour_rules": [{"colour": "red"}]}`, "a port or a service, not both"},
+		{"port and service", `{"colour_rules": [{"port": 22, "service": "SSH", "colour": "red"}]}`, "a port or a service, not both"},
+		{"bad port", `{"colour_rules": [{"port": 70000, "colour": "red"}]}`, "70000 is not a port"},
+		{"bad service", `{"colour_rules": [{"service": "my service", "colour": "red"}]}`, "not a service name"},
+		{"repeated port", `{"colour_rules": [{"port": 80, "colour": "red"}, {"port": 80, "colour": "blue"}]}`, "listed twice"},
+		{"repeated service", `{"colour_rules": [{"service": "SSH", "colour": "red"}, {"service": "ssh", "colour": "blue"}]}`, "listed twice"},
+		{"unknown colour", `{"colour_rules": [{"port": 80, "colour": "mauve"}]}`, `"mauve", which is not in palette`},
+	}
+	for _, tt := range tests {
+		path := writeFile(t, tt.body)
+		_, _, err := Load(path, ids)
+		if err == nil || !strings.Contains(err.Error(), tt.want) {
+			t.Errorf("%s: got %v, want an error containing %q", tt.name, err, tt.want)
+		}
+		if b, _ := os.ReadFile(path); string(b) != tt.body {
+			t.Errorf("%s: the broken file was changed", tt.name)
+		}
+	}
+}
+
+// TestSaveRoundTrip checks that saved settings load back unchanged, that
+// a new file has every setting and the default comments, and that no
+// temporary files are left behind.
+func TestSaveRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.jsonc")
+	cfg := Default()
+	cfg.Colours = false
+	cfg.Rules = []Rule{{Port: 5432, Colour: "blue"}, {Service: "SSH", Colour: "red"}}
+	if err := Save(path, cfg); err != nil {
+		t.Fatal(err)
+	}
+	got, _, err := Load(path, ids)
+	if err != nil || !reflect.DeepEqual(got, cfg) {
+		t.Fatalf("round trip: err=%v\n got %+v\nwant %+v", err, got, cfg)
+	}
+	data, _ := os.ReadFile(path)
+	for _, want := range []string{`"palette"`, `"malformed"`, `"5353": "mDNS"`, "// observe settings.", `{ "service": "SSH", "colour": "red" }`} {
+		if !strings.Contains(string(data), want) {
+			t.Errorf("saved file should spell out every setting; missing %s", want)
+		}
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 1 {
+		t.Errorf("temporary files left behind: %v", entries)
+	}
+}
+
+// TestSaveKeepsComments checks that saving changes only the values that
+// changed: comments, alignment and untouched values stay as the user wrote
+// them, and settings the file lacks are added.
+func TestSaveKeepsComments(t *testing.T) {
+	body := `// mine
+{
+  "colours": true, // keep this comment
+  "classes": {
+    // DNS is noisy
+    "dns":  { "enabled": true,  "light": "#af5f00", "dark": "#ffd787" },
+    "arp":  { "enabled": true,  "dark": "#d7d7af" },
+  },
+  "colour_rules": [
+    { "port": 22, "colour": "green" } // ssh
+  ]
+}
+`
+	path := writeFile(t, body)
+	cfg, _, err := Load(path, ids)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Colours = false
+	dns := cfg.Classes["dns"]
+	dns.Enabled = false
+	cfg.Classes["dns"] = dns
+	cfg.Rules = append(cfg.Rules, Rule{Service: "TLS", Colour: "purple"})
+	if err := Save(path, cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	data, _ := os.ReadFile(path)
+	got := string(data)
+	for _, want := range []string{
+		"// mine\n",
+		`"colours": false, // keep this comment`,
+		"// DNS is noisy",
+		`"dns":  { "enabled": false,  "light": "#af5f00", "dark": "#ffd787" },`,
+		`"arp":  { "enabled": true,  "dark": "#d7d7af" },`,
+		`{ "service": "TLS", "colour": "purple" }`,
+		`"palette": [`, // missing from the file, so added
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("saved file should contain %q:\n%s", want, got)
+		}
+	}
+	again, _, err := Load(path, ids)
+	if err != nil || !reflect.DeepEqual(again, cfg) {
+		t.Fatalf("reading it back: err=%v\n got %+v\nwant %+v", err, again, cfg)
+	}
+}
+
+// TestPathUsesXDG checks that XDG_CONFIG_HOME is respected.
+func TestPathUsesXDG(t *testing.T) {
+	if os.Geteuid() == 0 && os.Getenv("SUDO_USER") != "" {
+		t.Skip("under sudo the invoking user's home wins")
+	}
+	t.Setenv("XDG_CONFIG_HOME", "/tmp/xdg")
+	if p, err := Path(); err != nil || p != "/tmp/xdg/observe/config.jsonc" {
+		t.Fatalf("Path() = %q, %v", p, err)
+	}
+}
+
+// writeFile writes body to a config.json in a new temporary directory and
+// returns its path.
+func writeFile(t *testing.T, body string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}

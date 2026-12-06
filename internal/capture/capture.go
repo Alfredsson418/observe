@@ -25,6 +25,8 @@ type Packet struct {
 	Dst       string
 	Proto     string // most specific protocol name, e.g. "DNS" or "SSH"
 	Transport string // "TCP", "UDP", or "" for neither
+	SrcPort   uint16 // TCP/UDP source port; 0 for other packets
+	DstPort   uint16 // TCP/UDP destination port; 0 for other packets
 	Class     Class  // what kind of traffic this is, for colouring
 	Info      string
 	Data      []byte // captured bytes (may be shorter than Length)

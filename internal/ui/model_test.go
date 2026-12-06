@@ -23,7 +23,7 @@ func stoppable(t *testing.T, n int, back func() tea.Model) (Model, chan capture.
 		t.Fatal(err)
 	}
 	ch := make(chan capture.Packet, 100)
-	m := New(src, ch)
+	m := New(src, ch, nil)
 	m.back = back
 	m = send(m, tea.WindowSizeMsg{Width: 120, Height: 30})
 	feed(ch, 1, n)
@@ -83,7 +83,7 @@ func stripANSI(s string) string {
 // q (and b when there is a setup screen), and esc with nothing to close must
 // say how to leave.
 func TestWayOutAlwaysShown(t *testing.T) {
-	back := func() tea.Model { return NewSetup(testDevices, nil) }
+	back := func() tea.Model { return NewSetup(testDevices, nil, nil) }
 	for _, width := range []int{50, 80, 100, 120, 200} {
 		for _, keys := range [][]string{nil, {"s"}, {"s", "esc"}, {"enter"}, {"enter", "tab"}, {"o"}} {
 			m, _ := stoppable(t, 3, back)
@@ -229,7 +229,7 @@ func TestSaveFailureKeepsRunning(t *testing.T) {
 // TestBackToSetup checks that b asks about unsaved packets, then returns the
 // setup screen sized to the terminal, and that b does nothing without one.
 func TestBackToSetup(t *testing.T) {
-	back := func() tea.Model { return NewSetup(testDevices, nil) }
+	back := func() tea.Model { return NewSetup(testDevices, nil, nil) }
 
 	m, _ := stoppable(t, 0, back)
 	next, _ := m.Update(key("b"))
@@ -259,7 +259,7 @@ func TestSetupBackKeepsChoices(t *testing.T) {
 	path := emptyPcap(t)
 	open := func(_, filter string) (*capture.Source, error) { return capture.OpenFile(path, filter) }
 
-	var m tea.Model = NewSetup(testDevices, open)
+	var m tea.Model = NewSetup(testDevices, open, nil)
 	m, _ = m.Update(tea.WindowSizeMsg{Width: 100, Height: 24})
 	m, _ = press(m, "j", "/")
 	m, _ = press(m, typeText("udp")...)
@@ -318,7 +318,7 @@ func feed(ch chan capture.Packet, from, n int) {
 // the capture stopping.
 func TestModelFlow(t *testing.T) {
 	ch := make(chan capture.Packet, 100)
-	m := New(&capture.Source{Interface: "test0"}, ch)
+	m := New(&capture.Source{Interface: "test0"}, ch, nil)
 	m = send(m, tea.WindowSizeMsg{Width: 120, Height: 30})
 
 	feed(ch, 1, 10)

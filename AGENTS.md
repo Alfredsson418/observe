@@ -27,17 +27,23 @@ internal/capture/
   services.go               port → name via /etc/services, with Overrides taking priority
   save.go                   WritePcap: save packets to a new pcap file (never overwrites)
   filter.go                 DisplayFilter: BPF matched against held packets (nil matches all)
+internal/config/
+  default.jsonc              every default setting; embedded, and written out as the user's file
+  config.go                 Config: Load (merges the file over the defaults), Validate, Save, Path
+  jsonc.go                  comments/trailing commas (strip) and in-place updates (patch) for Save
 internal/ui/
   model.go                  packet view: list, detail viewport, status bar, keys, stop/save/back; Start()
   packetlist.go             the scrolling packet list, with rows coloured by capture.Class
   options.go                the analysis options popup (o) and overlay() for drawing it on top
+  prefs.go                  Prefs (settings + file path, shared by pointer); saves popup changes
   setup.go                  setup screen: pick interface + filter, then hands over to the packet view
 ```
 
 There are two entry points and both must keep working: running with no
 arguments shows `ui.Setup`, and any argument skips it and uses the flags. Both
 start a capture through `ui.Start`, and both choose the default interface with
-`capture.DefaultIndex`.
+`capture.DefaultIndex`. Both load the settings with `loadPrefs` in `main.go`
+and pass the same `*ui.Prefs` to `Start` and `NewSetup`.
 
 `internal/capture` must not import `internal/ui`. The UI only depends on
 `capture.Packet` and `capture.Source`.
@@ -80,24 +86,49 @@ start a capture through `ui.Start`, and both choose the default interface with
   (`DNS`, `SSH`, `TLS`). `Packet.Transport` is `TCP`, `UDP` or empty, and is what
   the status-bar counters use. Never derive TCP/UDP from `Proto`.
 - **Port names:** come from `/etc/services` (uppercased; the first entry per
-  port/protocol wins). To rename a port, add it to `Overrides` in `services.go`.
+  port/protocol wins). To rename a port, add it to `port_names` in
+  `internal/config/default.jsonc`; main copies it into `capture.Overrides`.
   Don't add hard-coded port tables anywhere else.
+- **Settings and defaults:** default values live in
+  `internal/config/default.jsonc`, never in Go code, so the file written for
+  the user shows every one of them, with a comment explaining it. The file is
+  JSON with comments: decode `strip(data)`, which keeps offsets so error
+  line numbers stay right, and never rewrite the file wholesale; `Save`
+  patches only changed values so the user's comments survive. Colours in
+  `default.jsonc` are hex. A new setting needs a field in
+  `config.Config`, its default and a comment in `default.jsonc`, a check in `Validate` if a
+  user could get it wrong, a test in `config_test.go`, and a row in the
+  README settings table. Settings the options popup changes are copied back
+  by `packetList.toConfig` and saved when the popup closes (`storeSettings`);
+  keep `sameSettings` in step so unchanged settings aren't rewritten.
+  `config` must not import `ui` or `capture`; the UI passes `ClassIDs()` in.
 - **New protocols:** add a case to `summarize` (list columns) and to
   `layerFields` (detail pane) in `decode.go`, plus a test in `decode_test.go`.
 - **Colours:** `capture.Class` says what kind of traffic a packet is
-  (`classify` in `decode.go`); `classStyles` in `packetlist.go` picks the
-  colour. Keep colours out of the capture package. A new `Class` needs a
-  style, a `lipgloss.AdaptiveColor` with light and dark shades, an entry in
-  `classInfo` (its name in the options popup; `TestEveryClassHasAStyle` fails
-  otherwise), and a line in the README colour table. Don't put ANSI codes in
+  (`classify` in `decode.go`); its colour comes from the settings
+  (`packetList.applyConfig`). Keep colours out of the capture package. A new
+  `Class` needs an entry in `classInfo` (its settings id and its name in the
+  options popup), an entry under `classes` in `default.jsonc` with light and
+  dark hex shades and a line in the comment above it (`TestEveryClassHasAStyle` fails otherwise), the id in the
+  README settings table, and a line in the README colour table. Don't put ANSI codes in
   cell text: `packetList` cuts cells to width before colouring, and escape
   codes would break the cutting. Go through `packetList.rowStyle` to colour a
-  row, so the options' on/off switches are respected.
+  row: it applies, in order, the colours switch, the user's port rules (first
+  match wins; a rule matches a port or, by name, the packet's `Proto`) and
+  then the class colour with its on/off switch. Rows carry their packet's
+  ports and Proto for this, so `appendPackets` must fill `row.ports` and
+  `row.proto`.
 - **Options popup:** settings that change how packets are analysed or shown
   belong in the options popup (`options.go`): add a row constant, handle it
   in `toggleOption` or `handleOptionsKey`, draw it in `optionsView`, and test
   it in `options_test.go`. Changes apply at once. The popup is drawn over the
-  screen by `overlay`, so it must never change the screen's height.
+  screen by `overlay`, so it must never change the screen's height, and it is
+  kept at most `height-2` lines tall (scrolling its body via `scrollLines`) so
+  the bottom line with the way out stays visible. Rows after the class
+  toggles move as colour rules are added: use `firstRuleRow`, `ruleAt` and
+  `addRuleRow`, not fixed numbers. Rows with a text field (the filter and
+  add-rule rows) take letters as text, so only arrows, tab and esc move or
+  close there.
 - **New keys:** handle them in that screen's `handleKey`, add them to its
   `helpLine()`, the README key table, and `model_test.go` or `setup_test.go`.
 - **The way out must always be visible.** The packet view's help line is

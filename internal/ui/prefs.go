@@ -1,0 +1,67 @@
+package ui
+
+import (
+	"maps"
+	"slices"
+
+	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/Alfredsson418/observe/internal/config"
+)
+
+// Prefs are the user's settings and where they are saved. One Prefs is
+// shared, by pointer, between the setup screen and every packet view started
+// from it, so changes made in the options popup are still there after going
+// back to setup and starting again.
+type Prefs struct {
+	Config config.Config
+	Path   string // the config file to save changes to; "" means don't save
+}
+
+// orDefault returns p, or new Prefs holding the default settings and no
+// path (so nothing is saved) if p is nil.
+func orDefault(p *Prefs) *Prefs {
+	if p == nil {
+		return &Prefs{Config: config.Default()}
+	}
+	return p
+}
+
+// configSavedMsg reports the end of a config save started by saveConfigCmd:
+// err is nil on success, and path is the file written.
+type configSavedMsg struct {
+	path string
+	err  error
+}
+
+// saveConfigCmd returns a command that writes cfg to path and reports the
+// result with a configSavedMsg.
+func saveConfigCmd(path string, cfg config.Config) tea.Cmd {
+	return func() tea.Msg {
+		return configSavedMsg{path: path, err: config.Save(path, cfg)}
+	}
+}
+
+// sameSettings reports whether a and b agree on the settings the options
+// popup can change: colours on/off, the classes and the colour rules. An
+// empty and a missing list of colour rules count as the same.
+func sameSettings(a, b config.Config) bool {
+	return a.Colours == b.Colours &&
+		maps.Equal(a.Classes, b.Classes) &&
+		slices.Equal(a.Rules, b.Rules)
+}
+
+// storeSettings copies the options popup's settings from the packet list
+// into the shared prefs. If they changed and prefs has a path, it returns a
+// command that saves them; otherwise it returns nil.
+func (m *Model) storeSettings() tea.Cmd {
+	cfg := m.list.toConfig(m.prefs.Config)
+	if sameSettings(cfg, m.prefs.Config) {
+		return nil
+	}
+	m.prefs.Config = cfg
+	if m.prefs.Path == "" {
+		return nil
+	}
+	return saveConfigCmd(m.prefs.Path, cfg)
+}

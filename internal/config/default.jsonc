@@ -1,0 +1,87 @@
+// observe settings.
+//
+// This file is JSON with comments: // and /* */ comments and trailing commas
+// are allowed. It was written with every default value, so everything you
+// can change is here. Settings you delete go back to their defaults, and
+// deleting the whole file gets all the defaults back on the next run
+// (`observe -defaults` prints them).
+//
+// observe updates this file itself when you change colours in the options
+// popup (o). It changes only the values that changed and keeps your
+// comments.
+//
+// Colours are hex, "#rrggbb" (an ANSI 256-colour number such as "203" also
+// works). "light" is used on terminals with a light background and "dark"
+// on dark ones; if you set only one, it is used on both. "background" is
+// optional and the same on both.
+{
+  // Colour rows at all. The same as the "Colour rows" switch in the popup.
+  "colours": true,
+
+  // Colours by kind of traffic. observe sorts every packet into one of these
+  // kinds; problems win over the protocol, so a TCP reset on port 443 is a
+  // tcp_reset, not tls. "enabled" is the kind's switch in the popup.
+  //
+  //   tcp          TCP that is none of the kinds below
+  //   tls          TLS / HTTPS (the service is named TLS or HTTPS)
+  //   http         plain HTTP (the service name starts with HTTP)
+  //   tcp_control  connection setup or teardown: SYN or FIN set
+  //   tcp_reset    connection reset: RST set
+  //   udp          UDP that is none of the kinds below
+  //   dns          DNS and mDNS
+  //   icmp         ICMP and ICMPv6, e.g. ping
+  //   icmp_error   ICMP errors, e.g. destination unreachable
+  //   arp          ARP
+  //   malformed    packets that couldn't be decoded
+  "classes": {
+    "tcp":         { "enabled": true, "light": "#005faf", "dark": "#afd7ff" },
+    "tls":         { "enabled": true, "light": "#8700af", "dark": "#d7afff" },
+    "http":        { "enabled": true, "light": "#008700", "dark": "#afd787" },
+    "tcp_control": { "enabled": true, "light": "#767676", "dark": "#8a8a8a" },
+    "tcp_reset":   { "enabled": true, "light": "#d70000", "dark": "#ff5f5f" },
+    "udp":         { "enabled": true, "light": "#008787", "dark": "#87d7d7" },
+    "dns":         { "enabled": true, "light": "#af5f00", "dark": "#ffd787" },
+    "icmp":        { "enabled": true, "light": "#d70087", "dark": "#ffafd7" },
+    "icmp_error":  { "enabled": true, "light": "#d75f00", "dark": "#ff8700" },
+    "arp":         { "enabled": true, "light": "#875f00", "dark": "#d7d7af" },
+    "malformed":   { "enabled": true, "light": "#ffffff", "dark": "#ffffff", "background": "#af0000" }
+  },
+
+  // The named colours colour rules can use, in the order ←/→ goes through
+  // them in the popup. A new rule gets the first colour no rule uses yet.
+  "palette": [
+    { "name": "red",             "light": "#d70000", "dark": "#ff5f5f" },
+    { "name": "orange",          "light": "#d75f00", "dark": "#ffaf00" },
+    { "name": "yellow",          "light": "#af8700", "dark": "#ffff5f" },
+    { "name": "green",           "light": "#008700", "dark": "#87ff87" },
+    { "name": "cyan",            "light": "#008787", "dark": "#5fffff" },
+    { "name": "blue",            "light": "#005faf", "dark": "#5fafff" },
+    { "name": "purple",          "light": "#8700af", "dark": "#d787ff" },
+    { "name": "pink",            "light": "#d70087", "dark": "#ff87d7" },
+    { "name": "black on yellow", "light": "#000000", "dark": "#000000", "background": "#ffd700" },
+    { "name": "white on blue",   "light": "#ffffff", "dark": "#ffffff", "background": "#005faf" }
+  ],
+
+  // Rows to colour with a palette colour, beating the kinds of traffic
+  // above. Each rule matches either a TCP/UDP port, in either direction:
+  //   { "port": 8080, "colour": "green" }
+  // or a service, as named in the Proto column (any case), e.g. SSH, DNS,
+  // TLS, ICMP, or a name from port_names:
+  //   { "service": "SSH", "colour": "blue" }
+  // The first rule that matches a packet wins. Add, recolour and remove
+  // rules in the popup, or here.
+  "colour_rules": [],
+
+  // Names for ports that win over /etc/services, whose names are less useful
+  // in a packet list (53 is "domain" there). Names here become services that
+  // colour rules can match. Listing port_names replaces this whole list.
+  "port_names": {
+    "53": "DNS",
+    "67": "DHCP",
+    "68": "DHCP",
+    "443": "TLS",
+    "853": "DoT",
+    "5353": "mDNS",
+    "8443": "TLS"
+  }
+}

@@ -1,6 +1,9 @@
 package ui
 
 import (
+	"cmp"
+	"fmt"
+	"maps"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -8,6 +11,7 @@ import (
 	"github.com/mattn/go-runewidth"
 
 	"github.com/Alfredsson418/observe/internal/capture"
+	"github.com/Alfredsson418/observe/internal/config"
 )
 
 // column is one column of the packet list: its header and width in cells.
@@ -17,15 +21,50 @@ type column struct {
 }
 
 // row is one line of the packet list: the text of each column, and the
-// packet's class, which picks its colour.
+// packet's class, TCP/UDP ports (0 if none) and Proto name, which pick its
+// colour.
 type row struct {
 	cells []string
 	class capture.Class
+	ports [2]uint16
+	proto string
+}
+
+// colourRule colours rows with the packetList's palette[colour]. It matches
+// rows whose source or destination port is port or, if port is 0, whose
+// Proto name is service, compared without case.
+type colourRule struct {
+	port    uint16
+	service string
+	colour  int
+}
+
+// matches reports whether rule r applies to row.
+func (r colourRule) matches(row row) bool {
+	if r.port != 0 {
+		return row.ports[0] == r.port || row.ports[1] == r.port
+	}
+	return strings.EqualFold(row.proto, r.service)
+}
+
+// String names what r matches, e.g. "port 8080" or "SSH", for the popup.
+func (r colourRule) String() string {
+	if r.port != 0 {
+		return fmt.Sprintf("port %d", r.port)
+	}
+	return r.service
+}
+
+// paletteColour is one named colour from the config's palette.
+type paletteColour struct {
+	name  string
+	style lipgloss.Style
 }
 
 // packetList is a scrolling, keyboard-driven list of rows, each coloured by
-// its packet's class. It replaces the bubbles table, which can't colour
-// individual rows.
+// its packet's class or a colour rule. It replaces the bubbles table, which
+// can't colour individual rows. Its colours come from the config file, via
+// applyConfig.
 type packetList struct {
 	cols    []column
 	rows    []row
@@ -34,64 +73,140 @@ type packetList struct {
 	height  int // total lines, including the two header lines
 	focused bool
 
-	plain bool                   // true turns all row colours off
-	off   map[capture.Class]bool // classes whose rows are not coloured
+	styles  map[capture.Class]lipgloss.Style // row style per class
+	palette []paletteColour                  // colours rules can use
+	plain   bool                             // true turns all row colours off
+	off     map[capture.Class]bool           // classes whose rows are not coloured
+	rules   []colourRule                     // first match wins, before classes
 }
 
 // classInfo lists every coloured class, in the order the options popup
-// shows them, with the name it uses.
+// shows them, with its id in the config file and the name the popup uses.
 var classInfo = []struct {
 	class capture.Class
+	id    string
 	name  string
 }{
-	{capture.ClassTCP, "TCP"},
-	{capture.ClassTLS, "TLS / HTTPS"},
-	{capture.ClassHTTP, "HTTP"},
-	{capture.ClassTCPControl, "TCP setup/teardown (SYN, FIN)"},
-	{capture.ClassTCPReset, "TCP reset (RST)"},
-	{capture.ClassUDP, "UDP"},
-	{capture.ClassDNS, "DNS, mDNS"},
-	{capture.ClassICMP, "ICMP, e.g. ping"},
-	{capture.ClassICMPError, "ICMP errors"},
-	{capture.ClassARP, "ARP"},
-	{capture.ClassMalformed, "Malformed packets"},
+	{capture.ClassTCP, "tcp", "TCP"},
+	{capture.ClassTLS, "tls", "TLS / HTTPS"},
+	{capture.ClassHTTP, "http", "HTTP"},
+	{capture.ClassTCPControl, "tcp_control", "TCP setup/teardown (SYN, FIN)"},
+	{capture.ClassTCPReset, "tcp_reset", "TCP reset (RST)"},
+	{capture.ClassUDP, "udp", "UDP"},
+	{capture.ClassDNS, "dns", "DNS, mDNS"},
+	{capture.ClassICMP, "icmp", "ICMP, e.g. ping"},
+	{capture.ClassICMPError, "icmp_error", "ICMP errors"},
+	{capture.ClassARP, "arp", "ARP"},
+	{capture.ClassMalformed, "malformed", "Malformed packets"},
 }
 
-// rowStyle returns the style for rows of class, and false when they should
+// ClassIDs returns the config file ids of every coloured class, for
+// validating the "classes" setting.
+func ClassIDs() []string {
+	ids := make([]string, len(classInfo))
+	for i, c := range classInfo {
+		ids[i] = c.id
+	}
+	return ids
+}
+
+// styleFor returns the lipgloss style for a colour from the config: an
+// adaptive foreground (Light on light terminals, Dark on dark ones; if only
+// one is set it is used for both) and an optional background.
+func styleFor(c config.Colour) lipgloss.Style {
+	s := lipgloss.NewStyle()
+	light, dark := cmp.Or(c.Light, c.Dark), cmp.Or(c.Dark, c.Light)
+	if light != "" {
+		s = s.Foreground(lipgloss.AdaptiveColor{Light: light, Dark: dark})
+	}
+	if c.Background != "" {
+		s = s.Background(lipgloss.Color(c.Background))
+	}
+	return s
+}
+
+// applyConfig sets the list's colours, switches and colour rules from cfg,
+// which should have passed cfg.Validate(ClassIDs()). Classes cfg doesn't
+// mention are left uncoloured, and colour rules naming a colour not in the
+// palette are skipped. It returns nothing.
+func (l *packetList) applyConfig(cfg config.Config) {
+	l.plain = !cfg.Colours
+	l.styles = map[capture.Class]lipgloss.Style{}
+	l.off = map[capture.Class]bool{}
+	for _, c := range classInfo {
+		cl, ok := cfg.Classes[c.id]
+		if !ok {
+			continue
+		}
+		l.styles[c.class] = styleFor(cl.Colour)
+		l.off[c.class] = !cl.Enabled
+	}
+
+	l.palette = nil
+	index := map[string]int{}
+	for i, p := range cfg.Palette {
+		l.palette = append(l.palette, paletteColour{p.Name, styleFor(p.Colour)})
+		index[p.Name] = i
+	}
+	l.rules = nil
+	for _, pc := range cfg.Rules {
+		if i, ok := index[pc.Colour]; ok {
+			l.rules = append(l.rules, colourRule{port: uint16(pc.Port), service: pc.Service, colour: i})
+		}
+	}
+}
+
+// toConfig returns base with the settings the options popup can change
+// (colours on/off, each class on/off, the colour rules) replaced by the
+// list's current ones. Colour values, the palette and port names are kept
+// from base, since the popup doesn't edit them.
+func (l *packetList) toConfig(base config.Config) config.Config {
+	out := base
+	out.Colours = !l.plain
+	out.Classes = maps.Clone(base.Classes)
+	for _, c := range classInfo {
+		if cl, ok := out.Classes[c.id]; ok {
+			cl.Enabled = !l.off[c.class]
+			out.Classes[c.id] = cl
+		}
+	}
+	out.Rules = []config.Rule{}
+	for _, r := range l.rules {
+		out.Rules = append(out.Rules, config.Rule{Port: int(r.port), Service: r.service, Colour: l.palette[r.colour].name})
+	}
+	return out
+}
+
+// classStyle returns the style for rows of class, and false when they should
 // use the terminal's normal colour: colours are off, the class is switched
-// off, or it has no colour (ClassOther).
-func (l *packetList) rowStyle(class capture.Class) (lipgloss.Style, bool) {
+// off, or it has no colour (ClassOther). Colour rules are not considered.
+func (l *packetList) classStyle(class capture.Class) (lipgloss.Style, bool) {
 	if l.plain || l.off[class] {
 		return lipgloss.Style{}, false
 	}
-	style, ok := classStyles[class]
+	style, ok := l.styles[class]
 	return style, ok
+}
+
+// rowStyle returns the style for row r, and false when it should use the
+// terminal's normal colour. With colours on, the first colour rule matching
+// r (by either of its ports, or its Proto name) wins; otherwise r is coloured by its class, as
+// classStyle decides.
+func (l *packetList) rowStyle(r row) (lipgloss.Style, bool) {
+	if l.plain {
+		return lipgloss.Style{}, false
+	}
+	for _, rule := range l.rules {
+		if rule.matches(r) && rule.colour < len(l.palette) {
+			return l.palette[rule.colour].style, true
+		}
+	}
+	return l.classStyle(r.class)
 }
 
 // headerLines is how many lines the column titles and the rule under them
 // take.
 const headerLines = 2
-
-// c is shorthand for a colour that differs between light and dark terminals.
-func c(light, dark string) lipgloss.AdaptiveColor {
-	return lipgloss.AdaptiveColor{Light: light, Dark: dark}
-}
-
-// classStyles maps each packet class to the style of its rows. Classes not
-// listed (ClassOther) use the terminal's normal colour.
-var classStyles = map[capture.Class]lipgloss.Style{
-	capture.ClassTCP:        lipgloss.NewStyle().Foreground(c("25", "153")),
-	capture.ClassTCPControl: lipgloss.NewStyle().Foreground(c("243", "245")),
-	capture.ClassTCPReset:   lipgloss.NewStyle().Foreground(c("160", "203")),
-	capture.ClassTLS:        lipgloss.NewStyle().Foreground(c("91", "183")),
-	capture.ClassHTTP:       lipgloss.NewStyle().Foreground(c("28", "150")),
-	capture.ClassUDP:        lipgloss.NewStyle().Foreground(c("30", "116")),
-	capture.ClassDNS:        lipgloss.NewStyle().Foreground(c("130", "222")),
-	capture.ClassICMP:       lipgloss.NewStyle().Foreground(c("162", "218")),
-	capture.ClassICMPError:  lipgloss.NewStyle().Foreground(c("166", "208")),
-	capture.ClassARP:        lipgloss.NewStyle().Foreground(c("94", "187")),
-	capture.ClassMalformed:  lipgloss.NewStyle().Foreground(lipgloss.Color("231")).Background(lipgloss.Color("124")),
-}
 
 var (
 	listHeader      = lipgloss.NewStyle().Bold(true)
@@ -174,8 +289,8 @@ func (l *packetList) Update(msg tea.KeyMsg) {
 }
 
 // View returns the list as exactly height lines: the column titles, a rule,
-// then the visible rows coloured by class (unless colours are off or the
-// class is switched off), with the selected row highlighted
+// then the visible rows coloured by colour rule or class (see rowStyle), with
+// the selected row highlighted
 // (dimmer when the list doesn't have focus), padded with blank lines.
 func (l *packetList) View() string {
 	var b strings.Builder
@@ -190,7 +305,7 @@ func (l *packetList) View() string {
 	end := min(l.offset+l.bodyHeight(), len(l.rows))
 	for i := l.offset; i < end; i++ {
 		text := l.line(l.rows[i].cells)
-		switch style, ok := l.rowStyle(l.rows[i].class); {
+		switch style, ok := l.rowStyle(l.rows[i]); {
 		case i == l.cursor && l.focused:
 			text = selectedFocused.Render(text)
 		case i == l.cursor:

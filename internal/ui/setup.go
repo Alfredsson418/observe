@@ -30,6 +30,7 @@ type Setup struct {
 	filter  textinput.Model
 	editing bool // true while the filter field has focus
 	open    Opener
+	prefs   *Prefs // settings handed to the packet view
 	err     string
 
 	width, height int
@@ -37,8 +38,10 @@ type Setup struct {
 
 // NewSetup returns the setup screen listing devices, with the device chosen
 // by capture.DefaultIndex highlighted. When the user presses Enter, open is
-// called with the highlighted device's name and the typed filter.
-func NewSetup(devices []capture.Device, open Opener) Setup {
+// called with the highlighted device's name and the typed filter. prefs
+// holds the settings for the packet views started from here; nil means the
+// defaults, not saved.
+func NewSetup(devices []capture.Device, open Opener, prefs *Prefs) Setup {
 	ti := textinput.New()
 	ti.Prompt = ""
 	ti.Placeholder = "BPF expression, e.g. tcp port 443 (empty captures everything)"
@@ -48,6 +51,7 @@ func NewSetup(devices []capture.Device, open Opener) Setup {
 		cursor:  max(capture.DefaultIndex(devices), 0),
 		filter:  ti,
 		open:    open,
+		prefs:   orDefault(prefs),
 	}
 }
 
@@ -149,7 +153,7 @@ func (s Setup) start() (tea.Model, tea.Cmd) {
 	again.err = ""
 	again.editing = false
 	again.filter.Blur()
-	var next tea.Model = Start(src, func() tea.Model { return again })
+	var next tea.Model = Start(src, s.prefs, func() tea.Model { return again })
 	if s.width > 0 {
 		next, _ = next.Update(tea.WindowSizeMsg{Width: s.width, Height: s.height})
 	}

@@ -50,6 +50,9 @@ func TestSummarizeTCP(t *testing.T) {
 	if p.Proto != "TLS" || p.Src != "192.168.1.10:51000" || p.Dst != "93.184.216.34:443" {
 		t.Fatalf("got proto=%q src=%q dst=%q", p.Proto, p.Src, p.Dst)
 	}
+	if p.SrcPort != 51000 || p.DstPort != 443 {
+		t.Fatalf("ports %d → %d, want 51000 → 443", p.SrcPort, p.DstPort)
+	}
 	if !strings.Contains(p.Info, "[SYN]") {
 		t.Fatalf("info %q missing SYN flag", p.Info)
 	}
@@ -74,6 +77,9 @@ func TestSummarizeDNS(t *testing.T) {
 	p := decode(data)
 	if p.Proto != "DNS" || p.Info != "Query 0xbeef A example.com" {
 		t.Fatalf("got proto=%q info=%q", p.Proto, p.Info)
+	}
+	if p.SrcPort != 53000 || p.DstPort != 53 {
+		t.Fatalf("ports %d → %d, want 53000 → 53", p.SrcPort, p.DstPort)
 	}
 }
 
@@ -181,5 +187,8 @@ func TestSummarizeICMP(t *testing.T) {
 	p := decode(data)
 	if p.Proto != "ICMP" || p.Src != "192.168.1.10" || !strings.HasPrefix(p.Info, "EchoRequest") {
 		t.Fatalf("got proto=%q src=%q info=%q", p.Proto, p.Src, p.Info)
+	}
+	if p.SrcPort != 0 || p.DstPort != 0 {
+		t.Fatalf("ICMP has no ports, got %d → %d", p.SrcPort, p.DstPort)
 	}
 }

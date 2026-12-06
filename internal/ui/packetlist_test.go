@@ -10,6 +10,7 @@ import (
 	"github.com/muesli/termenv"
 
 	"github.com/Alfredsson418/observe/internal/capture"
+	"github.com/Alfredsson418/observe/internal/config"
 )
 
 // numberedList returns a focused list with one 6-wide column, n rows
@@ -84,7 +85,7 @@ func TestPacketListColours(t *testing.T) {
 	lipgloss.SetColorProfile(termenv.ANSI256)
 	lipgloss.SetHasDarkBackground(true)
 
-	l := packetList{cols: []column{{"Info", 8}}, focused: true}
+	l := defaultList([]column{{"Info", 8}})
 	l.SetRows([]row{
 		{cells: []string{"reset"}, class: capture.ClassTCPReset},
 		{cells: []string{"plain"}, class: capture.ClassOther},
@@ -115,19 +116,28 @@ func TestPacketListColours(t *testing.T) {
 }
 
 // TestEveryClassHasAStyle makes sure a new Class can't be added without
-// choosing its colour and listing it, once, in classInfo for the options
-// popup (ClassOther deliberately has neither).
+// listing it, once, in classInfo for the options popup and choosing its
+// colour in config/default.json (ClassOther deliberately has neither).
 func TestEveryClassHasAStyle(t *testing.T) {
 	listed := map[capture.Class]int{}
 	for _, c := range classInfo {
 		listed[c.class]++
 	}
+	l := defaultList(nil)
 	for c := capture.ClassTCP; c <= capture.ClassMalformed; c++ {
-		if _, ok := classStyles[c]; !ok {
-			t.Errorf("class %d has no style in classStyles", c)
+		if _, ok := l.styles[c]; !ok {
+			t.Errorf("class %d has no colour in config/default.json", c)
 		}
 		if listed[c] != 1 {
 			t.Errorf("class %d is listed %d times in classInfo, want 1", c, listed[c])
 		}
 	}
+}
+
+// defaultList returns a focused packet list with columns cols, set up with
+// the default settings from config/default.json.
+func defaultList(cols []column) packetList {
+	l := packetList{cols: cols, focused: true}
+	l.applyConfig(config.Default())
+	return l
 }

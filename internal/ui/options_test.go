@@ -108,33 +108,190 @@ func TestOptionsColours(t *testing.T) {
 		}
 	}
 
-	for range optionRows() + 3 {
+	for range m.addRuleRow() + 3 {
 		m = send(m, down)
 	}
-	if m.options.cursor != optionRows()-1 {
+	if m.options.cursor != m.addRuleRow() {
 		t.Fatalf("cursor should stop at the last row, got %d", m.options.cursor)
 	}
-	if m = send(m, key("o")); m.mode != modeNormal {
-		t.Fatal("o on a toggle row should close the popup")
+	if m = send(m, key("o")); m.mode != modeOptions {
+		t.Fatal("o is typed on the add-rule row, not used to close")
+	}
+	if m = send(m, esc); m.mode != modeNormal {
+		t.Fatal("esc should close the popup from the add-rule row")
 	}
 }
 
-// TestRowStyleRespectsSwitches checks that rows lose their colour when
+// toAddRuleRow presses down in the open popup until the add-rule row is
+// highlighted, and returns the model.
+func toAddRuleRow(t *testing.T, m Model) Model {
+	t.Helper()
+	for i := 0; m.options.cursor != m.addRuleRow(); i++ {
+		if i > 100 {
+			t.Fatal("never reached the add-rule row")
+		}
+		m = send(m, down)
+	}
+	return m
+}
+
+// typeRule types text on the add-rule row, presses enter and returns the
+// model.
+func typeRule(m Model, text string) Model {
+	for _, k := range typeText(text) {
+		m = send(m, key(k))
+	}
+	return send(m, key("enter"))
+}
+
+// TestColourRules checks adding rules for ports and services (with spaces
+// ignored, and bad or duplicate entries refused), that letters are typed
+// rather than used as movement keys, changing a rule's colour with
+// wrap-around, and removing one.
+func TestColourRules(t *testing.T) {
+	m, _ := filterable(t, 2)
+	m = toAddRuleRow(t, send(m, key("o")))
+	if !m.options.ruleField.Focused() {
+		t.Fatal("the rule field should have focus on its row")
+	}
+
+	m = typeRule(m, "80 80") // the space is ignored
+	if len(m.list.rules) != 1 || m.list.rules[0] != (colourRule{port: 8080}) {
+		t.Fatalf("rules = %v, want port 8080 in the first colour", m.list.rules)
+	}
+	if !strings.Contains(m.View(), "port 8080 is now red") || m.options.cursor != m.addRuleRow() {
+		t.Fatal("should confirm the new rule and stay on the add-rule row")
+	}
+
+	for text, want := range map[string]string{
+		"8080":  "already has a colour",
+		"0":     "is not a port",
+		"70000": "is not a port",
+		"":      "type a port or a service",
+	} {
+		m = typeRule(m, text)
+		if !strings.Contains(m.options.ruleErr, want) || len(m.list.rules) != 1 {
+			t.Errorf("%q: error %q, want it to mention %q", text, m.options.ruleErr, want)
+		}
+		m.options.ruleField.SetValue("")
+	}
+
+	m = send(m, key("k"), key("j"), key("o"))
+	if m.options.ruleField.Value() != "kjo" || m.mode != modeOptions || m.options.cursor != m.addRuleRow() {
+		t.Fatalf("letters should be typed on the add-rule row, got %q", m.options.ruleField.Value())
+	}
+	m.options.ruleField.SetValue("")
+
+	m = typeRule(m, "ssh")
+	if m.list.rules[1] != (colourRule{service: "ssh", colour: 1}) || !strings.Contains(m.View(), "ssh is now orange") {
+		t.Fatalf("second rule should be the ssh service in the next unused colour: %v", m.list.rules[1])
+	}
+	if m = typeRule(m, "SSH"); !strings.Contains(m.options.ruleErr, "already has a colour") {
+		t.Errorf("services should be compared without case: %q", m.options.ruleErr)
+	}
+	m.options.ruleField.SetValue("")
+
+	m = send(m, tea.KeyMsg{Type: tea.KeyUp}) // up to the ssh rule
+	if i, ok := m.ruleAt(m.options.cursor); !ok || i != 1 {
+		t.Fatalf("expected the ssh rule highlighted, cursor %d", m.options.cursor)
+	}
+	m = send(m, key("right"))
+	if m.list.rules[1].colour != 2 {
+		t.Fatalf("→ should move to the next colour, got %d", m.list.rules[1].colour)
+	}
+	m = send(m, key("left"), key("left"), key("left"))
+	if m.list.rules[1].colour != len(m.list.palette)-1 {
+		t.Fatalf("← should wrap around to the last colour, got %d", m.list.rules[1].colour)
+	}
+
+	m = send(m, key("d"))
+	if len(m.list.rules) != 1 || m.list.rules[0].port != 8080 {
+		t.Fatalf("d should remove the ssh rule: %v", m.list.rules)
+	}
+	if m.options.cursor != m.addRuleRow() || !m.options.ruleField.Focused() {
+		t.Fatal("after removing the last rule the add-rule row should be highlighted and focused")
+	}
+	if !strings.Contains(m.View(), "ssh removed") {
+		t.Fatal("removal not confirmed")
+	}
+}
+
+// TestRuleColoursRows checks that port rules colour matching rows in
+// either direction, that service rules match the Proto name without case,
+// that the first matching rule wins, that rules beat
+// class colours even when the class is switched off, and that the colours
+// switch turns them off too.
+func TestRuleColoursRows(t *testing.T) {
+	m, _ := filterable(t, 2)
+	if m.rows[0].ports != [2]uint16{50000, 53} || m.rows[0].proto != m.packets[0].Proto {
+		t.Fatalf("rows should carry the packet's ports and Proto, got %v %q", m.rows[0].ports, m.rows[0].proto)
+	}
+
+	l := defaultList(nil)
+	l.off[capture.ClassDNS] = true
+	l.rules = []colourRule{{port: 53, colour: 3}, {port: 50000, colour: 5}, {service: "ssh", colour: 6}}
+	dns := row{class: capture.ClassDNS, ports: [2]uint16{50000, 53}, proto: "DNS"}
+	style, ok := l.rowStyle(dns)
+	if !ok || style.GetForeground() != l.palette[3].style.GetForeground() {
+		t.Fatal("the first matching rule (port 53, green) should win, even with DNS switched off")
+	}
+	other := row{class: capture.ClassTCP, ports: [2]uint16{50000, 443}}
+	if style, _ := l.rowStyle(other); style.GetForeground() != l.palette[5].style.GetForeground() {
+		t.Fatal("a source-port match should colour the row")
+	}
+	if style, _ := l.rowStyle(row{class: capture.ClassTCP, ports: [2]uint16{1, 2}}); style.GetForeground() != l.styles[capture.ClassTCP].GetForeground() {
+		t.Fatal("rows matching no rule keep their class colour")
+	}
+	ssh := row{class: capture.ClassTCP, ports: [2]uint16{22, 60000}, proto: "SSH"}
+	if style, _ := l.rowStyle(ssh); style.GetForeground() != l.palette[6].style.GetForeground() {
+		t.Fatal("a service rule should colour rows whose Proto matches, in any case")
+	}
+	l.plain = true
+	if _, ok := l.rowStyle(dns); ok {
+		t.Fatal("with colours off, colour rules must not colour rows either")
+	}
+}
+
+// TestOptionsScrollsOnShortScreens checks that on a short terminal the popup
+// leaves the first and last screen lines visible and scrolls to keep the
+// highlighted row in view.
+func TestOptionsScrollsOnShortScreens(t *testing.T) {
+	m, _ := filterable(t, 2)
+	m = send(m, tea.WindowSizeMsg{Width: 100, Height: 18}, key("o"))
+	box := m.optionsView()
+	if h := lipgloss.Height(box); h > 16 {
+		t.Fatalf("popup is %d lines on an 18-line screen, want at most 16", h)
+	}
+	if !strings.Contains(box, "Display filter") || !strings.Contains(box, "more") {
+		t.Fatalf("top of the popup should show, with a marker for hidden rows:\n%s", box)
+	}
+	lines := strings.Split(m.View(), "\n")
+	if !strings.Contains(lines[0], "observe") || !strings.Contains(lines[len(lines)-1], "esc close options") {
+		t.Fatal("the title and bottom lines must stay visible")
+	}
+
+	m = toAddRuleRow(t, m)
+	if box = m.optionsView(); !strings.Contains(box, "+ add") || strings.Contains(box, "Display filter") {
+		t.Fatalf("popup should have scrolled down to the add-rule row:\n%s", box)
+	}
+}
+
+// TestClassStyleRespectsSwitches checks that rows lose their colour when
 // colours are off or their class is switched off.
-func TestRowStyleRespectsSwitches(t *testing.T) {
-	l := packetList{off: map[capture.Class]bool{}}
-	if _, ok := l.rowStyle(capture.ClassDNS); !ok {
+func TestClassStyleRespectsSwitches(t *testing.T) {
+	l := defaultList(nil)
+	if _, ok := l.classStyle(capture.ClassDNS); !ok {
 		t.Fatal("DNS should be coloured by default")
 	}
 	l.off[capture.ClassDNS] = true
-	if _, ok := l.rowStyle(capture.ClassDNS); ok {
+	if _, ok := l.classStyle(capture.ClassDNS); ok {
 		t.Fatal("DNS switched off should not be coloured")
 	}
-	if _, ok := l.rowStyle(capture.ClassTCP); !ok {
+	if _, ok := l.classStyle(capture.ClassTCP); !ok {
 		t.Fatal("other classes should keep their colour")
 	}
 	l.plain = true
-	if _, ok := l.rowStyle(capture.ClassTCP); ok {
+	if _, ok := l.classStyle(capture.ClassTCP); ok {
 		t.Fatal("no class should be coloured with colours off")
 	}
 }
