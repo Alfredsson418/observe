@@ -66,6 +66,7 @@ Packet view:
 | `↑`/`↓`, `j`/`k`, `PgUp`/`PgDn` | select packet |
 | `enter` | toggle the detail pane |
 | `/` | set the display filter (see below) |
+| `o` | open the analysis options popup (see below) |
 | `x` | switch the detail pane between layers and hex dump |
 | `tab` | move focus between the list and the detail pane |
 | `space` | pause / resume (packets keep buffering while paused) |
@@ -108,7 +109,24 @@ priority over the protocol, so a reset on port 443 is red, not lilac.
 | normal text | anything else |
 
 Light terminal themes get darker shades of the same colours. Set `NO_COLOR=1`
-to turn colours off.
+to turn colours off. You can also turn them off, or pick which kinds of traffic
+are coloured, in the analysis options.
+
+<h2>Analysis options</h2>
+
+Press `o` in the packet view to open the options popup. Changes take effect
+immediately in the list behind it.
+
+- **Display filter:** the same filter as `/`. It is checked as you type and
+  applied with `enter`; the popup stays open and says how many packets are
+  shown.
+- **Colour rows by kind of traffic:** turns all row colours on or off.
+- **One checkbox per kind of traffic:** each is shown in its own colour. `a`
+  switches them all on and `n` all off.
+
+Move with `↑`/`↓` or `tab`, toggle with `space`, and close with `esc` (or `o`
+when not in the filter field). The settings last until you quit; they are not
+saved between runs yet.
 
 <h2>Filters</h2>
 

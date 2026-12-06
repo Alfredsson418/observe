@@ -44,6 +44,7 @@ const (
 	modeSave                // typing a file name to save to
 	modeConfirm             // asking what to do with unsaved packets
 	modeFilter              // typing a display filter
+	modeOptions             // the analysis options popup is open
 )
 
 // leaveAction is what to do once the user has dealt with unsaved packets.
@@ -71,6 +72,7 @@ type Model struct {
 	// is what the list displays. The list cursor indexes shownRows.
 	filter    *capture.DisplayFilter
 	filterErr string // why the expression being typed doesn't compile
+	options   optionsState
 	shown     []int
 	shownRows []row
 
@@ -127,13 +129,14 @@ func New(src *capture.Source, in <-chan capture.Packet) Model {
 	ti.Prompt = ""
 	ti.CharLimit = 1024
 	m := Model{
-		input:  ti,
-		src:    src,
-		in:     in,
-		list:   packetList{cols: columns(100), focused: true},
-		detail: viewport.New(0, 0),
-		follow: true,
-		counts: map[string]int{},
+		input:   ti,
+		options: newOptionsState(),
+		src:     src,
+		in:      in,
+		list:    packetList{cols: columns(100), focused: true, off: map[capture.Class]bool{}},
+		detail:  viewport.New(0, 0),
+		follow:  true,
+		counts:  map[string]int{},
 	}
 	return m
 }
@@ -198,6 +201,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.input, cmd = m.input.Update(msg) // cursor blink
 		return m, cmd
 	}
+	if m.mode == modeOptions {
+		var cmd tea.Cmd
+		m.options.field, cmd = m.options.field.Update(msg) // cursor blink
+		return m, cmd
+	}
 	return m, nil
 }
 
@@ -222,12 +230,16 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.handleConfirmKey(msg)
 	case modeFilter:
 		return m.handleFilterKey(msg)
+	case modeOptions:
+		return m.handleOptionsKey(msg)
 	}
 	m.notice = ""
 
 	switch msg.String() {
 	case "/":
 		return m.openFilter()
+	case "o":
+		return m.openOptions()
 	case "q":
 		return m.leave(quit)
 	case "b":
@@ -743,6 +755,9 @@ func (m Model) View() string {
 
 	b.WriteString(m.statusLine() + "\n")
 	b.WriteString(m.bottomLine())
+	if m.mode == modeOptions {
+		return overlay(b.String(), m.optionsView(), m.width)
+	}
 	return b.String()
 }
 
@@ -761,6 +776,8 @@ func (m Model) bottomLine() string {
 			label = fmt.Sprintf("Save all %d packets, hidden ones too, as ", len(m.packets)+len(m.pending))
 		}
 		line = live.Render(label) + m.input.View() + dim.Render("  enter save · esc cancel")
+	case m.mode == modeOptions:
+		line = dim.Render(fitHelp([]helpItem{{"esc close options", 0}, {"ctrl+c quit", 0}}, m.width))
 	case m.mode == modeFilter && m.filterErr != "":
 		line = live.Render("Display filter ") + m.input.View() + bad.Render("  ✗ "+m.filterErr)
 	case m.mode == modeFilter:
@@ -849,7 +866,7 @@ func (m Model) helpLine() string {
 	if running {
 		items = append(items, helpItem{"s stop", 1})
 	}
-	items = append(items, helpItem{"w save", 1}, helpItem{"/ filter", 2},
+	items = append(items, helpItem{"w save", 1}, helpItem{"o options", 2}, helpItem{"/ filter", 2},
 		helpItem{"enter details", 2}, helpItem{"↑/↓ select", 3})
 	if running {
 		items = append(items, helpItem{"space pause", 3})

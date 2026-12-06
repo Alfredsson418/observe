@@ -33,6 +33,39 @@ type packetList struct {
 	offset  int // index of the first row on screen
 	height  int // total lines, including the two header lines
 	focused bool
+
+	plain bool                   // true turns all row colours off
+	off   map[capture.Class]bool // classes whose rows are not coloured
+}
+
+// classInfo lists every coloured class, in the order the options popup
+// shows them, with the name it uses.
+var classInfo = []struct {
+	class capture.Class
+	name  string
+}{
+	{capture.ClassTCP, "TCP"},
+	{capture.ClassTLS, "TLS / HTTPS"},
+	{capture.ClassHTTP, "HTTP"},
+	{capture.ClassTCPControl, "TCP setup/teardown (SYN, FIN)"},
+	{capture.ClassTCPReset, "TCP reset (RST)"},
+	{capture.ClassUDP, "UDP"},
+	{capture.ClassDNS, "DNS, mDNS"},
+	{capture.ClassICMP, "ICMP, e.g. ping"},
+	{capture.ClassICMPError, "ICMP errors"},
+	{capture.ClassARP, "ARP"},
+	{capture.ClassMalformed, "Malformed packets"},
+}
+
+// rowStyle returns the style for rows of class, and false when they should
+// use the terminal's normal colour: colours are off, the class is switched
+// off, or it has no colour (ClassOther).
+func (l *packetList) rowStyle(class capture.Class) (lipgloss.Style, bool) {
+	if l.plain || l.off[class] {
+		return lipgloss.Style{}, false
+	}
+	style, ok := classStyles[class]
+	return style, ok
 }
 
 // headerLines is how many lines the column titles and the rule under them
@@ -141,7 +174,8 @@ func (l *packetList) Update(msg tea.KeyMsg) {
 }
 
 // View returns the list as exactly height lines: the column titles, a rule,
-// then the visible rows coloured by class, with the selected row highlighted
+// then the visible rows coloured by class (unless colours are off or the
+// class is switched off), with the selected row highlighted
 // (dimmer when the list doesn't have focus), padded with blank lines.
 func (l *packetList) View() string {
 	var b strings.Builder
@@ -156,7 +190,7 @@ func (l *packetList) View() string {
 	end := min(l.offset+l.bodyHeight(), len(l.rows))
 	for i := l.offset; i < end; i++ {
 		text := l.line(l.rows[i].cells)
-		switch style, ok := classStyles[l.rows[i].class]; {
+		switch style, ok := l.rowStyle(l.rows[i].class); {
 		case i == l.cursor && l.focused:
 			text = selectedFocused.Render(text)
 		case i == l.cursor:

@@ -115,11 +115,19 @@ func TestPacketListColours(t *testing.T) {
 }
 
 // TestEveryClassHasAStyle makes sure a new Class can't be added without
-// choosing its colour (ClassOther deliberately has none).
+// choosing its colour and listing it, once, in classInfo for the options
+// popup (ClassOther deliberately has neither).
 func TestEveryClassHasAStyle(t *testing.T) {
+	listed := map[capture.Class]int{}
+	for _, c := range classInfo {
+		listed[c.class]++
+	}
 	for c := capture.ClassTCP; c <= capture.ClassMalformed; c++ {
 		if _, ok := classStyles[c]; !ok {
 			t.Errorf("class %d has no style in classStyles", c)
+		}
+		if listed[c] != 1 {
+			t.Errorf("class %d is listed %d times in classInfo, want 1", c, listed[c])
 		}
 	}
 }

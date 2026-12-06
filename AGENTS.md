@@ -30,6 +30,7 @@ internal/capture/
 internal/ui/
   model.go                  packet view: list, detail viewport, status bar, keys, stop/save/back; Start()
   packetlist.go             the scrolling packet list, with rows coloured by capture.Class
+  options.go                the analysis options popup (o) and overlay() for drawing it on top
   setup.go                  setup screen: pick interface + filter, then hands over to the packet view
 ```
 
@@ -86,10 +87,17 @@ start a capture through `ui.Start`, and both choose the default interface with
 - **Colours:** `capture.Class` says what kind of traffic a packet is
   (`classify` in `decode.go`); `classStyles` in `packetlist.go` picks the
   colour. Keep colours out of the capture package. A new `Class` needs a
-  style, a `lipgloss.AdaptiveColor` with light and dark shades
-  (`TestEveryClassHasAStyle` fails otherwise), and a line in the README colour
-  table. Don't put ANSI codes in cell text: `packetList` cuts cells to width
-  before colouring, and escape codes would break the cutting.
+  style, a `lipgloss.AdaptiveColor` with light and dark shades, an entry in
+  `classInfo` (its name in the options popup; `TestEveryClassHasAStyle` fails
+  otherwise), and a line in the README colour table. Don't put ANSI codes in
+  cell text: `packetList` cuts cells to width before colouring, and escape
+  codes would break the cutting. Go through `packetList.rowStyle` to colour a
+  row, so the options' on/off switches are respected.
+- **Options popup:** settings that change how packets are analysed or shown
+  belong in the options popup (`options.go`): add a row constant, handle it
+  in `toggleOption` or `handleOptionsKey`, draw it in `optionsView`, and test
+  it in `options_test.go`. Changes apply at once. The popup is drawn over the
+  screen by `overlay`, so it must never change the screen's height.
 - **New keys:** handle them in that screen's `handleKey`, add them to its
   `helpLine()`, the README key table, and `model_test.go` or `setup_test.go`.
 - **The way out must always be visible.** The packet view's help line is
