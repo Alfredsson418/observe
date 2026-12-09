@@ -82,7 +82,7 @@ func stripANSI(s string) string {
 func TestWayOutAlwaysShown(t *testing.T) {
 	back := func() tea.Model { return NewSetup(testDevices, nil, nil) }
 	for _, width := range []int{50, 80, 100, 120, 200} {
-		for _, keys := range [][]string{nil, {"s"}, {"s", "esc"}, {"enter"}, {"enter", "tab"}, {"o"}, {"right"}, {"left"}, {"right", "v"}, {"right", "o"}, {"right", "/"}, {"left", "p"}, {"left", "enter"}} {
+		for _, keys := range [][]string{nil, {"s"}, {"s", "esc"}, {"enter"}, {"enter", "tab"}, {"o"}, {"right"}, {"left"}, {"right", "v"}, {"right", "o"}, {"right", "/"}, {"left", "p"}, {"left", "enter"}, {"F"}} {
 			m, _ := stoppable(t, 3, back)
 			m = send(m, tea.WindowSizeMsg{Width: width, Height: 24})
 			for _, k := range keys {
@@ -113,8 +113,8 @@ func TestWayOutAlwaysShown(t *testing.T) {
 				}
 				continue
 			}
-			if m.mode == modeFilter {
-				// Likewise in the filter field, which esc closes.
+			if m.mode == modeFilter || m.mode == modeSearch {
+				// Likewise in the filter and search fields, which esc closes.
 				if !strings.Contains(line, "esc cancel") {
 					t.Errorf("width %d: filter field doesn't say how to close it: %q", width, line)
 				}

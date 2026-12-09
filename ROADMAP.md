@@ -11,23 +11,6 @@ is done for TCP packets held in memory. Still to do:
   a long connection doesn't lose its start.
 - UDP "streams", as datagrams in order.
 
-## 2. Packet search
-
-**What for:** to find packets by what they contain, which filters can't
-do.
-
-**Shows:** `ctrl+f` (and a letter key, for macOS Terminal) opens a search
-field in the packet list. It takes text (`password`), hex (`0x16 03 01`) or a
-regular expression. `n`/`N` jump to the next and previous match, and the
-status line says "match 3 of 41".
-
-**How:**
-- Search `Packet.Data` (and Info) of the shown packets as a `tea.Cmd`, so
-  a big capture never blocks `Update`, and report the matches with a
-  message.
-- Matches are packet indexes. Clearing, trimming and filtering change the
-  indexes, so redo or drop the search when they happen.
-
 ## 3. Time search
 
 **What for:** to get to the moment something happened, e.g. a spike in the

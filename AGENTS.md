@@ -85,6 +85,7 @@ internal/ui/
   leave.go                  quitting, going back, the save prompt and unsaved-packets question
   memory.go                 max_packets (trim, stepMaxPackets) and the disk cache (start/stop, saving from it)
   filter.go                 the display filter typed with /
+  search.go                 packet search (F): parseSearch, searchCmd over a snapshot, n/N by packet No
   procview.go               the Processes tab: traffic per program, enter filters to it
   convview.go               the Conversations tab: traffic per TCP/UDP connection, enter filters to it
   convgraph.go              the Conversations tab as a graph of hosts (v): refreshGraph, graphView, graphInfo

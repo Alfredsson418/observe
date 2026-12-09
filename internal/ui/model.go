@@ -39,6 +39,7 @@ const (
 	modeScan                      // the scan popup is open over the Map tab
 	modeHost                      // the host popup is open over the Map tab
 	modeStream                    // a TCP connection's stream replaces the screen
+	modeSearch                    // typing what to search the packets for
 )
 
 // Model is the whole UI state: the packet list, the detail pane, the view
@@ -182,6 +183,9 @@ type Model struct {
 	// The stream view (r): the connection's stream and how it shows.
 	stream streamState
 
+	// The last packet search (F) and its matches.
+	search searchState
+
 	// The DNS tab: its list, and the name (with its type) on each of the
 	// list's rows.
 	nameList widget.List
@@ -286,6 +290,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case savedMsg:
 		return m.saved(msg)
 
+	case searchDoneMsg:
+		return m.searchDone(msg), nil
+
 	case configSavedMsg:
 		if msg.err != nil {
 			m.notice, m.noticeErr = "settings not saved, they last until you quit: "+msg.err.Error(), true
@@ -303,7 +310,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return scrollWheel(m, msg)
 	}
-	if m.mode == modeSave || m.mode == modeFilter {
+	if m.mode == modeSave || m.mode == modeFilter || m.mode == modeSearch {
 		var cmd tea.Cmd
 		m.input, cmd = m.input.Update(msg) // cursor blink
 		return m, cmd
@@ -361,6 +368,8 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.handleHostKey(msg)
 	case modeStream:
 		return m.handleStreamKey(msg)
+	case modeSearch:
+		return m.handleSearchKey(msg)
 	}
 	m.notice = ""
 
@@ -387,6 +396,12 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.promptSave(stay)
 	case "r":
 		return m.followSelected()
+	case "F":
+		return m.openSearch()
+	case "n":
+		return m.nextMatch(true), nil
+	case "N":
+		return m.nextMatch(false), nil
 	case " ":
 		m.paused = !m.paused
 		if !m.paused {
@@ -428,6 +443,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.totals, m.procsNow = newTotals(), 0
 		m.stopCache() // its packets are cleared too
 		m.startCache()
+		m.search = searchState{gen: m.search.gen + 1} // its matches are gone
 		if m.filter != nil {
 			m.everything = newTotals()
 		}

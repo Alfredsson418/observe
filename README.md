@@ -72,6 +72,7 @@ those you have permission to. You do so at your own risk.
 | `↑`/`↓`, `j`/`k` | select |
 | `enter` | detail pane (Packets) or filter to the row (other tabs) |
 | `/` | display filter |
+| `F`, `n`/`N` | search packets' contents, next / previous match |
 | `o` | options |
 | `space` | pause / resume |
 | `s` | stop capturing |

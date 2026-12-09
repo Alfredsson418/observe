@@ -20,6 +20,8 @@
 | `x` | switch the detail pane between layers and hex |
 | `tab` | move focus between the list and the detail pane |
 | `/` | display filter |
+| `F` | search the packets' bytes and Info (see below) |
+| `n`/`N` | next / previous search match |
 | `o` | options popup |
 | `←`/`→` | switch tabs |
 | `space` | pause / resume (packets keep buffering) |
@@ -32,6 +34,12 @@
 | `esc` | close the detail pane |
 | `q` | quit |
 | `ctrl+c` | quit at once, without asking about unsaved packets |
+
+`F` takes text (`password`, any case), hex bytes (`0x16 03 01`) or a
+regular expression between slashes (`/user=\w+/`). It searches every packet
+held when you press `enter` and selects the first match from the selected
+packet on; `n` and `N` move between the matches the display filter shows,
+and the line at the bottom says "match 3 of 41". `c` forgets the search.
 
 If there are unsaved packets, `q` and `b` ask first: `s` saves, `d`
 discards, `esc` cancels.

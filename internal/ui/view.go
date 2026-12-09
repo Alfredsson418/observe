@@ -152,6 +152,11 @@ func (m Model) bottomLine() string {
 	case m.mode == modeFilter:
 		line = style.Live.Render("Display filter ") + m.input.View() +
 			style.Dim.Render("  enter apply · esc cancel · empty shows all")
+	case m.mode == modeSearch && m.filterErr != "":
+		line = style.Live.Render("Search ") + m.input.View() + style.Bad.Render("  ✗ "+m.filterErr)
+	case m.mode == modeSearch:
+		line = style.Live.Render("Search ") + m.input.View() +
+			style.Dim.Render("  enter search · esc cancel · text, 0x16 03 01 or /regexp/")
 	case m.mode == modeConfirm:
 		what := "quitting"
 		if m.after == goBack {
@@ -250,7 +255,11 @@ func (m Model) helpLine() string {
 	if running {
 		items = append(items, widget.HelpItem{Text: "s stop", Priority: 1})
 	}
-	items = append(items, widget.HelpItem{Text: "w save", Priority: 1}, widget.HelpItem{Text: "r stream", Priority: 3})
+	items = append(items, widget.HelpItem{Text: "w save", Priority: 1}, widget.HelpItem{Text: "r stream", Priority: 3},
+		widget.HelpItem{Text: "F search", Priority: 3})
+	if m.search.query != "" {
+		items = append(items, widget.HelpItem{Text: "n/N next/prev match", Priority: 4})
+	}
 	items = append(items, widget.HelpItem{Text: "←/→ tabs", Priority: 2})
 	items = append(items, widget.HelpItem{Text: "o options", Priority: 2}, widget.HelpItem{Text: "/ filter", Priority: 2},
 		widget.HelpItem{Text: "enter details", Priority: 2}, widget.HelpItem{Text: "↑/↓ select", Priority: 3})
