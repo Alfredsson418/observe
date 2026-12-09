@@ -73,6 +73,7 @@ those you have permission to. You do so at your own risk.
 | `enter` | detail pane (Packets) or filter to the row (other tabs) |
 | `/` | display filter |
 | `F`, `n`/`N` | search packets' contents, next / previous match |
+| `t` | go to a time |
 | `o` | options |
 | `space` | pause / resume |
 | `s` | stop capturing |
@@ -92,6 +93,7 @@ Filters use [BPF syntax](https://biot.com/capstats/bpf.html) (`udp port 53`,
 - `process NAME` and `pid N`: traffic of a program on this machine
 - `problem [WORDS]`: packets with a TCP or ARP problem
 - `protocol NAME`: packets whose Proto column is NAME
+- `after TIME`, `before TIME`: packets in a time range (`after 14:03`, `before +90s`)
 
 The capture filter decides what is captured; the display filter (`/`) only
 hides rows. See [docs/filters.md](docs/filters.md).

@@ -44,7 +44,8 @@ internal/packet/            what one packet is; imports nothing of ours (but pac
   packettest/               test helpers: Build, Decode, Sample, Tagged, Names (only tests import it)
 internal/filter/
   filter.go                 Filter: matched against held packets (nil matches all); Kernel/Userspace split it
-  expr.go                   filter syntax: BPF plus "process NAME", "pid N", "problem [WORDS]" and "protocol NAME"
+  expr.go                   filter syntax: BPF plus "process NAME", "pid N", "problem [WORDS]", "protocol NAME", "after/before TIME"
+  time.go                   times in filters and for t: ParseTime (clock, +since start, date); Filter.SetStart resolves them
 internal/analyze/           follows the traffic in order; each tracker is owned by one Run
   hosts.go                  HostTable: names IPs from DNS answers and TLS SNI
   tcp.go                    TCPTracker: TCP problems into Packet.Problem, ACK round trips into Packet.RTT
@@ -85,6 +86,7 @@ internal/ui/
   leave.go                  quitting, going back, the save prompt and unsaved-packets question
   memory.go                 max_packets (trim, stepMaxPackets) and the disk cache (start/stop, saving from it)
   filter.go                 the display filter typed with /
+  timejump.go               going to a time (t, a click on the Traffic chart): jumpToTime, chartSecond
   search.go                 packet search (F): parseSearch, searchCmd over a snapshot, n/N by packet No
   procview.go               the Processes tab: traffic per program, enter filters to it
   convview.go               the Conversations tab: traffic per TCP/UDP connection, enter filters to it

@@ -65,7 +65,8 @@ The chart draws the row picked in the table: the **All** row for all
 traffic, or one protocol. `enter` shows that protocol's packets. `▲` marks
 seconds with a TCP problem or reset. The line under the chart says what it
 shows and gives the peak, average and latest rate. `+`/`-` zoom, `[`/`]`
-move through the last hour, `n` goes back to now. The first 24 protocols
+move through the last hour, `n` goes back to now. Click the chart to go to
+the packets of that second, or press `t` to type a time. The first 24 protocols
 seen keep their own chart; later ones have only their row.
 
 ## Map

@@ -271,7 +271,8 @@ func (m Model) openTraffic() (tea.Model, tea.Cmd) {
 // every view of totals shares do what tableKey says; enter shows the
 // picked protocol's packets; u switches between bytes and packets; + and -
 // zoom in and out; [ and ] move back and forward in time by half a screen;
-// n goes back to the latest second; movement keys pick a row of the table,
+// n goes back to the latest second; t asks for a time to go to in the
+// packet list; movement keys pick a row of the table,
 // which the chart then draws. It returns the next model and command.
 func (m Model) handleTrafficKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	m.notice = ""
@@ -294,6 +295,8 @@ func (m Model) handleTrafficKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.trafficBack = 0
 	case "enter":
 		return m.showProtocol()
+	case "t":
+		return m.openTime()
 	default:
 		m.protoList.Update(msg)
 	}
@@ -304,5 +307,5 @@ func (m Model) handleTrafficKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 func (m Model) trafficHelp() string {
 	return m.tableHelp("show its packets", widget.HelpItem{Text: "u bytes/packets", Priority: 1},
 		widget.HelpItem{Text: "+/- zoom", Priority: 1}, widget.HelpItem{Text: "[/] earlier/later", Priority: 2},
-		widget.HelpItem{Text: "n latest", Priority: 3})
+		widget.HelpItem{Text: "n latest", Priority: 3}, widget.HelpItem{Text: "t go to time", Priority: 3})
 }

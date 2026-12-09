@@ -1,11 +1,13 @@
 // Package filter compiles observe's filters: BPF plus "process NAME",
-// "pid N" and "problem [WORDS]" (see expr.go), terms BPF can't express
+// "pid N", "problem [WORDS]", "protocol NAME", and "after TIME" and
+// "before TIME" (see expr.go), terms BPF can't express
 // because packets don't carry them. A Filter matches packets in memory,
 // and gives the plain BPF part to hand to the kernel.
 package filter
 
 import (
 	"strings"
+	"time"
 
 	"github.com/Alfredsson418/observe/internal/packet"
 	"github.com/google/gopacket/layers"
@@ -16,8 +18,9 @@ import (
 // packets already held in memory, so changing a display filter hides and
 // reveals packets without discarding any. A nil *Filter matches everything. It is not safe for concurrent use.
 type Filter struct {
-	expr string
-	root *expr
+	expr    string
+	root    *expr
+	started bool // the times in after and before terms are resolved
 }
 
 // New compiles the filter expr for packets of link type link.
@@ -49,9 +52,28 @@ func (f *Filter) String() string {
 }
 
 // Match reports whether packet p passes f. A nil f matches every packet; a
-// packet with no captured bytes never passes a BPF term.
+// packet with no captured bytes never passes a BPF term. If SetStart
+// wasn't called, the first packet f is given sets the capture's start.
 func (f *Filter) Match(p packet.Packet) bool {
-	return f == nil || f.root.match(p)
+	if f == nil {
+		return true
+	}
+	if !f.started {
+		f.SetStart(p.Time)
+	}
+	return f.root.match(p)
+}
+
+// SetStart tells f when the capture's first packet was, start, which
+// clock times ("after 14:03", on its day) and times since the start
+// ("before +90s") are measured from. It does nothing for a nil f or a zero
+// start. It returns nothing.
+func (f *Filter) SetStart(start time.Time) {
+	if f == nil || start.IsZero() {
+		return
+	}
+	f.root.resolve(start)
+	f.started = true
 }
 
 // Userspace reports whether f has terms the kernel can't check, so packets

@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Alfredsson418/observe/internal/packet"
 	"github.com/google/gopacket"
@@ -12,29 +13,32 @@ import (
 	"github.com/google/gopacket/pcap"
 )
 
-// Filters are BPF with four extra primitives that BPF can't express because
+// Filters are BPF with extra primitives that BPF can't express because
 // packets don't carry them: "process NAME" (packets whose local process
 // name contains NAME, any case; NAME may be several words or "quoted"),
 // "pid N", "problem" (packets with a TCP problem) or "problem WORDS"
 // (whose problem contains WORDS, any case, e.g. "problem retrans"), and
 // "protocol NAME" (packets whose Proto column is NAME, any case, e.g.
-// "protocol dns"; BPF's own "proto" is left alone). A
-// filter without them is handed to libpcap whole, exactly as
+// "protocol dns"; BPF's own "proto" is left alone), and "after TIME" and
+// "before TIME" (packets at or after, or before, a time; see
+// parseTimeSpec). A filter without them is handed to libpcap whole, exactly as
 // typed. A filter with them is split at and/or/not and parentheses; each
 // remaining piece must then be a complete BPF expression on its own
 // ("port 80 or port 443", not "port 80 or 443").
 
 // usesExtras matches filters that need the expression parser.
-var usesExtras = regexp.MustCompile(`(?i)(^|[\s(!])(process|pid|problem|protocol)(\s|\)|$)`)
+var usesExtras = regexp.MustCompile(`(?i)(^|[\s(!])(process|pid|problem|protocol|after|before)(\s|\)|$)`)
 
 // expr is one node of a parsed filter.
 type expr struct {
-	op   string  // "or", "and", "not", "bpf", "process", "pid", "problem" or "protocol"
+	op   string  // "or", "and", "not", "bpf", "process", "pid", "problem", "protocol", "after" or "before"
 	kids []*expr // operands of or, and, not
 	text string  // the BPF text of a "bpf" leaf
 	bpf  *pcap.BPF
 	name string // lowercased, for "process", "problem" ("" for any problem) and "protocol"
 	pid  int
+	when timeSpec  // the time of "after" and "before", as typed
+	at   time.Time // that time, once the capture's start is known (see resolve)
 }
 
 // compileExpr parses the filter s, compiling its BPF pieces for link type
@@ -218,6 +222,13 @@ func (p *parser) primitive() (*expr, error) {
 			return nil, fmt.Errorf(`"protocol" needs a name from the Proto column, e.g. protocol dns`)
 		}
 		return &expr{op: "protocol", name: strings.ToLower(name)}, nil
+	case "after", "before":
+		op := strings.ToLower(words[0])
+		ts, err := parseTimeSpec(strings.Join(words[1:], " "))
+		if len(words) < 2 || err != nil {
+			return nil, fmt.Errorf(`"%s" needs a time: %v`, op, errTimeFormat)
+		}
+		return &expr{op: op, when: ts}, nil
 	}
 	return bpfLeaf(strings.Join(words, " "), p.link)
 }
@@ -239,6 +250,10 @@ func (e *expr) match(p packet.Packet) bool {
 		return p.Problem != "" && strings.Contains(strings.ToLower(p.Problem), e.name)
 	case "protocol":
 		return strings.EqualFold(p.Proto, e.name)
+	case "after":
+		return !p.Time.Before(e.at)
+	case "before":
+		return p.Time.Before(e.at)
 	}
 	if len(p.Data) == 0 {
 		return false // gopacket's matcher would index an empty slice
@@ -260,10 +275,22 @@ func (e *expr) needsProcesses() bool {
 	return false
 }
 
+// resolve sets the moment of every "after" and "before" term in e from
+// start, the time of the capture's first packet. It returns nothing.
+func (e *expr) resolve(start time.Time) {
+	if e.op == "after" || e.op == "before" {
+		e.at = e.when.resolve(start)
+	}
+	for _, k := range e.kids {
+		k.resolve(start)
+	}
+}
+
 // userspace reports whether e has a term only observe can check (process,
-// pid, problem or protocol), so libpcap can't run it whole.
+// pid, problem, protocol or a time), so libpcap can't run it whole.
 func (e *expr) userspace() bool {
-	if e.op == "process" || e.op == "pid" || e.op == "problem" || e.op == "protocol" {
+	switch e.op {
+	case "process", "pid", "problem", "protocol", "after", "before":
 		return true
 	}
 	for _, k := range e.kids {
@@ -277,7 +304,7 @@ func (e *expr) userspace() bool {
 // kernel returns BPF that lets through at least every packet e passes, for
 // the kernel to drop the rest early, or "" if every packet must be checked
 // by match. Parts of an "and" that are plain BPF qualify; anything that
-// depends on a process, a TCP problem or a protocol name doesn't.
+// depends on a process, a TCP problem, a protocol name or a time doesn't.
 func (e *expr) kernel() string {
 	if !e.userspace() {
 		return e.bpfText()

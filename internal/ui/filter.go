@@ -61,11 +61,13 @@ func (m Model) handleFilterKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, cmd
 }
 
-// compileFilter compiles the display filter text for this capture. It
-// returns nil for an empty filter, and an error if text doesn't compile or
-// filters by process when the source doesn't know processes.
+// compileFilter compiles the display filter text for this capture, with
+// its times measured from the capture's first packet. It returns nil for
+// an empty filter, and an error if text doesn't compile or filters by
+// process when the source doesn't know processes.
 func (m Model) compileFilter(text string) (*filter.Filter, error) {
 	f, err := filter.New(text, m.src.LinkType())
+	f.SetStart(m.start)
 	if err == nil && f.NeedsProcesses() && !m.src.HasProcesses() {
 		return nil, errors.New("this capture doesn't know processes (only live captures do)")
 	}

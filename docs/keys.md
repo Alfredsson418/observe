@@ -22,6 +22,7 @@
 | `/` | display filter |
 | `F` | search the packets' bytes and Info (see below) |
 | `n`/`N` | next / previous search match |
+| `t` | go to a time: `14:03:20`, `+90s` or `2024-05-01 14:03` (see [filters.md](filters.md)) |
 | `o` | options popup |
 | `←`/`→` | switch tabs |
 | `space` | pause / resume (packets keep buffering) |
@@ -86,6 +87,7 @@ Traffic:
 | `+`/`-` | zoom in / out |
 | `[`/`]` | earlier / later |
 | `n` | back to now |
+| `t` | go to a time in the packet list |
 
 ## Mouse
 
@@ -93,6 +95,7 @@ Traffic:
 - Click a row, an interface or a host on a graph or the map to select it;
   click it again to do what `enter` does.
 - Click the detail pane to scroll it with the keys, and the list to go back.
+- Click the Traffic chart to go to the packets of that second.
 
 ## Options popup
 

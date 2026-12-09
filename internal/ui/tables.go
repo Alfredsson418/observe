@@ -122,7 +122,7 @@ func (m Model) tab() mode {
 	switch {
 	case slices.Contains(m.tabs(), m.mode), m.mode == modeStream:
 		return m.mode
-	case m.mode == modeOptions || m.mode == modeFilter || m.mode == modeScan || m.mode == modeHost:
+	case m.mode == modeOptions || m.mode == modeFilter || m.mode == modeTime || m.mode == modeScan || m.mode == modeHost:
 		return m.under
 	}
 	return modeNormal

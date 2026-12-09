@@ -152,6 +152,11 @@ func (m Model) bottomLine() string {
 	case m.mode == modeFilter:
 		line = style.Live.Render("Display filter ") + m.input.View() +
 			style.Dim.Render("  enter apply · esc cancel · empty shows all")
+	case m.mode == modeTime && m.filterErr != "":
+		line = style.Live.Render("Go to time ") + m.input.View() + style.Bad.Render("  ✗ "+m.filterErr)
+	case m.mode == modeTime:
+		line = style.Live.Render("Go to time ") + m.input.View() +
+			style.Dim.Render("  enter go · esc cancel · 14:03:20, +90s or 2024-05-01 14:03")
 	case m.mode == modeSearch && m.filterErr != "":
 		line = style.Live.Render("Search ") + m.input.View() + style.Bad.Render("  ✗ "+m.filterErr)
 	case m.mode == modeSearch:
@@ -256,7 +261,7 @@ func (m Model) helpLine() string {
 		items = append(items, widget.HelpItem{Text: "s stop", Priority: 1})
 	}
 	items = append(items, widget.HelpItem{Text: "w save", Priority: 1}, widget.HelpItem{Text: "r stream", Priority: 3},
-		widget.HelpItem{Text: "F search", Priority: 3})
+		widget.HelpItem{Text: "F search", Priority: 3}, widget.HelpItem{Text: "t go to time", Priority: 4})
 	if m.search.query != "" {
 		items = append(items, widget.HelpItem{Text: "n/N next/prev match", Priority: 4})
 	}

@@ -10,6 +10,7 @@ package ui
 
 import (
 	"slices"
+	"time"
 
 	"github.com/Alfredsson418/observe/internal/ui/widget"
 	tea "github.com/charmbracelet/bubbletea"
@@ -65,7 +66,8 @@ var enterKey = tea.KeyMsg{Type: tea.KeyEnter}
 // the title line it opens the tab clicked. Below it, on a tab with a list,
 // it selects the row clicked, and a click on the row already selected does
 // what enter does; on a graph or the map it picks the host clicked, and
-// again does what enter does. A click on the detail pane gives it focus,
+// again does what enter does. A click on the Traffic chart goes to the
+// packets of the second clicked. A click on the detail pane gives it focus,
 // and one on the packet list takes it back. Clicks do nothing while a
 // prompt, the filter field or the options popup is open. It returns the
 // next model and command.
@@ -106,6 +108,11 @@ func (m Model) click(x, y int) (tea.Model, tea.Cmd) {
 			return m.Update(enterKey)
 		default:
 			m.mapPlot.Pick, m.mapService = m.netmap.nodes[i].key, 0
+		}
+		return m, nil
+	case m.mode == modeTraffic && y < m.chartRows():
+		if sec, ok := m.chartSecond(x); ok {
+			return m.jumpToTime(time.Unix(sec, 0)), nil
 		}
 		return m, nil
 	case m.mode == modeNormal && m.showDetail && y >= m.list.Height():

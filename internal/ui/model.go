@@ -40,6 +40,7 @@ const (
 	modeHost                      // the host popup is open over the Map tab
 	modeStream                    // a TCP connection's stream replaces the screen
 	modeSearch                    // typing what to search the packets for
+	modeTime                      // typing a time to go to
 )
 
 // Model is the whole UI state: the packet list, the detail pane, the view
@@ -310,7 +311,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return scrollWheel(m, msg)
 	}
-	if m.mode == modeSave || m.mode == modeFilter || m.mode == modeSearch {
+	if m.mode == modeSave || m.mode == modeFilter || m.mode == modeSearch || m.mode == modeTime {
 		var cmd tea.Cmd
 		m.input, cmd = m.input.Update(msg) // cursor blink
 		return m, cmd
@@ -370,6 +371,8 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.handleStreamKey(msg)
 	case modeSearch:
 		return m.handleSearchKey(msg)
+	case modeTime:
+		return m.handleTimeKey(msg)
 	}
 	m.notice = ""
 
@@ -398,6 +401,8 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.followSelected()
 	case "F":
 		return m.openSearch()
+	case "t":
+		return m.openTime()
 	case "n":
 		return m.nextMatch(true), nil
 	case "N":

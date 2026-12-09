@@ -11,28 +11,6 @@ is done for TCP packets held in memory. Still to do:
   a long connection doesn't lose its start.
 - UDP "streams", as datagrams in order.
 
-## 3. Time search
-
-**What for:** to get to the moment something happened, e.g. a spike in the
-Traffic chart.
-
-**Shows:**
-- `t` in the packet list asks for a time and jumps to the first packet at
-  or after it. It takes clock time (`14:03:20`), time since the start
-  (`+90s`, `+2m`), or a date and time for older files.
-- Filter terms for a range, `after TIME` and `before TIME`, in the same
-  formats, so `after 14:03 and before 14:05 and tcp` works as a display or
-  capture filter.
-- On the Traffic tab, `enter` (or a click) on the chart jumps to the packet
-  list at that second.
-
-**How:**
-- Parse times in one place (`filter`, beside the other userspace terms),
-  and match against `Packet.Time`. Clock times are on the capture's first
-  day; say which day in the status line when a capture spans midnight.
-- Packets are held in time order, so jumping is a binary search over
-  `shown`.
-
 ## 4. Alert rules
 
 **What for:** to be told when traffic breaks what the user expects of
