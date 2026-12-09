@@ -51,6 +51,7 @@ internal/analyze/           follows the traffic in order; each tracker is owned 
   dns.go                    DNSTracker: times DNS answers against their queries
   arp.go                    ARPTable: an IP address claimed by a second MAC address (Duplicate IP address)
   cleartext.go              CleartextTracker: passwords sent in clear text (packet.ProblemCleartext); never shows them
+  stream.go                 Reassemble: a TCP connection's data in order (Stream, Chunk), for the stream view
   globals.go                how much the trackers remember; outOfOrderTime
 internal/pcapfile/
   save.go                   Save: packets to a new file (never overwrites); .pcap/.cap classic, else pcapng
@@ -97,6 +98,7 @@ internal/ui/
   scanview.go               the scan popup (p on the Map tab), running a scan (drainScan, stopScan), its panel lines
   hostview.go               the host popup (enter on the Map tab): open ports and actions; showFilter
   sweep.go                  finding quiet hosts (f on the Map tab): sweepPlan, sweepKey, stopSweep
+  streamview.go             the stream view (r): a TCP connection's data from analyze.Reassemble, text or hex
   traceview.go              trace route from the host popup: startTrace, feedTrace (drain hands it ICMP errors), drainTrace, its lines
   tables.go                 the tabs (tabs, switchTab, tabBar) and what the views of totals share: totals, tableList, tableKey
   columns.go                the packet list's columns: columnInfo, the user's choice and order, widths, cells
@@ -128,9 +130,9 @@ Packages depend one way only. `packet` is at the bottom and imports
 nothing of ours; `filter`, `analyze` and `pcapfile` import only `packet`;
 `capture` imports those four. `ui/style` imports nothing of ours,
 `ui/widget` imports `style`, `packet` and `config`, and `ui` imports
-those and `capture`, `filter`, `pcapfile`, `scan` and `oui` (`analyze`
-only in tests). `main` imports `ui`, `capture`, `packet`, `config` and
-`procs`. `config`, `procs`, `scan` and `oui` import nothing of ours, and the capture side (`packet` up to
+those and `capture`, `filter`, `pcapfile`, `analyze` (for
+`Reassemble`), `scan` and `oui`. `main` imports `ui`, `capture`,
+`packet`, `config` and `procs`. `config`, `procs`, `scan` and `oui` import nothing of ours, and the capture side (`packet` up to
 `capture`) never imports `ui`, `config` or `procs`; tests aside: a
 package's external tests (`package x_test`) may import packages above it,
 as `pcapfile`'s tests read files back with `capture.OpenFile`, and

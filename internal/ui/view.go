@@ -85,6 +85,8 @@ func (m Model) View() string {
 	b.WriteString(titleLine(title, buildCommit(), m.width) + "\n")
 
 	switch m.tab() {
+	case modeStream:
+		b.WriteString(m.streamView() + "\n")
 	case modeProcesses:
 		b.WriteString(m.procList.View() + "\n")
 	case modeConversations:
@@ -179,6 +181,8 @@ func (m Model) bottomLine() string {
 		line = style.Dim.Render(m.scanHelp())
 	case m.mode == modeHost:
 		line = style.Dim.Render("enter run · ↑/↓ move · esc close · q quit")
+	case m.mode == modeStream:
+		line = style.Dim.Render(m.streamHelp())
 	default:
 		line = style.Dim.Render(m.helpLine())
 	}
@@ -246,7 +250,7 @@ func (m Model) helpLine() string {
 	if running {
 		items = append(items, widget.HelpItem{Text: "s stop", Priority: 1})
 	}
-	items = append(items, widget.HelpItem{Text: "w save", Priority: 1})
+	items = append(items, widget.HelpItem{Text: "w save", Priority: 1}, widget.HelpItem{Text: "r stream", Priority: 3})
 	items = append(items, widget.HelpItem{Text: "←/→ tabs", Priority: 2})
 	items = append(items, widget.HelpItem{Text: "o options", Priority: 2}, widget.HelpItem{Text: "/ filter", Priority: 2},
 		widget.HelpItem{Text: "enter details", Priority: 2}, widget.HelpItem{Text: "↑/↓ select", Priority: 3})

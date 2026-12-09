@@ -26,6 +26,7 @@
 | `f` | toggle following the newest packet |
 | `s` | stop capturing; the packets stay |
 | `w` | save to a file |
+| `r` | follow the selected packet's TCP stream |
 | `c` | clear the list |
 | `b` | stop and go back to the setup screen |
 | `esc` | close the detail pane |
@@ -52,6 +53,7 @@ Conversations graph (`v`), Map:
 | `↑`/`↓` (`k`/`j`) | pick the next or previous host |
 | `g`/`G` (`Home`/`End`) | pick the first or last |
 | `v` | Conversations: switch between table and graph |
+| `r` | Conversations table: follow the connection's TCP stream |
 | `enter` | Map: open the host popup (see [tabs.md](tabs.md#host-popup)) |
 | `tab`/`shift+tab` (`l`/`h`) | Map: step through the picked host's services |
 | `p` | Map: scan the picked host's ports (see [tabs.md](tabs.md#port-scan)) |
@@ -63,6 +65,9 @@ back to the "+N more hosts" list).
 
 Scan popup: `↑`/`↓` move, `space` toggles, `←`/`→` change a number,
 `enter` starts, `esc` closes.
+
+Stream view (`r`): `↑`/`↓`, `u`/`d`, `g`/`G` scroll, `x` switches between
+text and hex, `esc` goes back.
 
 Traffic:
 

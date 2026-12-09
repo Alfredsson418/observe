@@ -3,24 +3,13 @@
 Planned work, agreed but not started. Each entry says what it is for and how
 it fits the code. Follow AGENTS.md as usual.
 
-## 1. Follow stream
+## 1. Follow stream: what is left
 
-**What for:** to read what a TCP connection actually carried.
-
-**Shows:** from a conversation (Conversations tab, or a packet's
-connection in the packet list), a full-screen view of its data in order:
-each side in its own colour, as text with unprintable bytes as dots, or as
-hex (`x`). The header line gives the two ends, the bytes each way, and gaps
-where data wasn't captured.
-
-**How:**
-- Reassemble from the held packets (`m.packets`, filtered to the
-  connection) when the view opens, using `Packet.Data`. Don't keep streams
-  while capturing. Put the reassembly in `analyze` and leave the drawing to
-  the UI. Order segments by sequence number and drop retransmitted bytes.
-- With the disk cache on, older packets can be read back from the cache
-  file.
-- UDP "streams" can come later, as datagrams in order.
+The stream view (`r`, `internal/ui/streamview.go`, `analyze.Reassemble`)
+is done for TCP packets held in memory. Still to do:
+- With the disk cache on, read older packets back from the cache file, so
+  a long connection doesn't lose its start.
+- UDP "streams", as datagrams in order.
 
 ## 2. Packet search
 

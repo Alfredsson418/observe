@@ -29,9 +29,24 @@ Handshake and RTT are timed where observe captures, so they cover the whole
 round trip only for this machine's connections. The 10,000 most recently
 active connections are kept.
 
+`r` follows the highlighted TCP connection's stream (see
+[Follow stream](#follow-stream)).
+
 `v` shows a graph of who talks to whom instead. The picked host's lines are
 coloured by their traffic, and the line under the graph sums it up. At most
 40 hosts are drawn.
+
+### Follow stream
+
+`r` on a TCP packet in Packets, or on a connection in Conversations, shows
+what the connection carried, full screen: A's bytes and B's in their own
+colours, in the order they were sent, as text with unprintable bytes as
+dots. `x` switches to hex. The header gives both ends and the bytes each
+sent. Retransmitted data shows once, reordered data in its place, and data
+that wasn't captured as "··· N bytes not captured ···". The stream is built
+from the packets held in memory (see `max_packets` in
+[settings.md](settings.md)), so a long connection may have lost its start.
+`esc` goes back.
 
 ## DNS
 

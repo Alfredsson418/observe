@@ -113,13 +113,14 @@ func (m *Model) refreshTables() {
 	}
 }
 
-// tab returns the tab on screen: the mode itself on a tab, the tab the
+// tab returns the tab on screen: the mode itself on a tab or in the stream
+// view (which belongs to no tab), the tab the
 // options popup or the display filter field was opened over while one is
 // open, and otherwise (the save prompt, the unsaved-packets question) the
 // packet list, which they belong to.
 func (m Model) tab() mode {
 	switch {
-	case slices.Contains(m.tabs(), m.mode):
+	case slices.Contains(m.tabs(), m.mode), m.mode == modeStream:
 		return m.mode
 	case m.mode == modeOptions || m.mode == modeFilter || m.mode == modeScan || m.mode == modeHost:
 		return m.under

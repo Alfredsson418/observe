@@ -19,6 +19,8 @@ var (
 	badColour  = lipgloss.Color("196") // errors
 	outColour  = lipgloss.Color("39")  // the map's links out of the local network
 	outFaint   = lipgloss.Color("24")  // the same, dimmed
+	sideA      = lipgloss.Color("209") // what side A of a stream sent
+	sideB      = lipgloss.Color("75")  // what side B of a stream sent
 )
 
 // Text styles shared by every screen.
@@ -63,6 +65,12 @@ var (
 var (
 	AlertHigh = lipgloss.NewStyle().Foreground(badColour)
 	AlertWarn = lipgloss.NewStyle().Foreground(warnColour)
+)
+
+// The stream view: what each side of a connection sent.
+var (
+	StreamA = lipgloss.NewStyle().Foreground(sideA)
+	StreamB = lipgloss.NewStyle().Foreground(sideB)
 )
 
 // The network map: links that leave the local network, bright (the picked

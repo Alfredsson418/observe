@@ -38,6 +38,7 @@ const (
 	modeAlerts                    // the Alerts tab replaces the list
 	modeScan                      // the scan popup is open over the Map tab
 	modeHost                      // the host popup is open over the Map tab
+	modeStream                    // a TCP connection's stream replaces the screen
 )
 
 // Model is the whole UI state: the packet list, the detail pane, the view
@@ -178,6 +179,9 @@ type Model struct {
 	lastTrace  string
 	traceArmed string
 
+	// The stream view (r): the connection's stream and how it shows.
+	stream streamState
+
 	// The DNS tab: its list, and the name (with its type) on each of the
 	// list's rows.
 	nameList widget.List
@@ -262,6 +266,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.list.SetColumns(listColumns(m.visible, m.width))
 		m.layout()
 		m.refreshTables()
+		if m.mode == modeStream {
+			m.layoutStream()
+		}
 		return m, nil
 
 	case tickMsg:
@@ -352,6 +359,8 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.handleScanKey(msg)
 	case modeHost:
 		return m.handleHostKey(msg)
+	case modeStream:
+		return m.handleStreamKey(msg)
 	}
 	m.notice = ""
 
@@ -376,6 +385,8 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case "w":
 		return m.promptSave(stay)
+	case "r":
+		return m.followSelected()
 	case " ":
 		m.paused = !m.paused
 		if !m.paused {

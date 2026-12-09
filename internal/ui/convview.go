@@ -274,7 +274,8 @@ func (m Model) openConversations() (tea.Model, tea.Cmd) {
 // handleConversationsKey applies key press msg to the conversations view:
 // v switches between the table and the graph; enter shows the highlighted
 // connection's packets, or in the graph the picked host's (as a display
-// filter); the keys every view of totals shares do what tableKey says; and
+// filter); r in the table follows the highlighted connection's stream; the
+// keys every view of totals shares do what tableKey says; and
 // movement keys move the highlight, or pick another host in the graph. It
 // returns the next model and command.
 func (m Model) handleConversationsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
@@ -291,6 +292,11 @@ func (m Model) handleConversationsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.showGraphHost(), nil
 	case msg.String() == "enter":
 		return m.showConversation()
+	case msg.String() == "r":
+		if i := m.convList.Cursor(); i >= 0 && i < len(m.convKeys) {
+			return m.openStream(m.convKeys[i], modeConversations)
+		}
+		return m, nil
 	case m.graphOn:
 		m, _ = m.handleGraphKey(msg.String())
 		return m, nil
@@ -341,5 +347,5 @@ func (m Model) conversationsHelp() string {
 	if m.graphOn {
 		return m.tableHelp("show its traffic", widget.HelpItem{Text: "v table", Priority: 1})
 	}
-	return m.tableHelp("show its packets", widget.HelpItem{Text: "v graph", Priority: 1})
+	return m.tableHelp("show its packets", widget.HelpItem{Text: "v graph", Priority: 1}, widget.HelpItem{Text: "r stream", Priority: 2})
 }

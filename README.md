@@ -76,6 +76,7 @@ those you have permission to. You do so at your own risk.
 | `space` | pause / resume |
 | `s` | stop capturing |
 | `w` | save to a file |
+| `r` | follow a TCP connection's stream |
 | `b` | back to the setup screen |
 | `q` | quit |
 
