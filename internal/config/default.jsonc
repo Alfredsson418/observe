@@ -173,6 +173,13 @@
   // "listed NAME") finds their packets.
   "blocklists": [],
 
+  // A folder of blocklists: every file in it is loaded (hidden files
+  // aren't), named after the file, at level "high". To give one a name or
+  // a level, list it under "blocklists" too. A relative folder is next to
+  // this file; "" turns the folder off. The options popup (o) shows what
+  // was loaded on its Blocklists tab.
+  "blocklist_folder": "blocklists",
+
   // Names for ports that win over /etc/services, whose names are less useful
   // in a packet list (53 is "domain" there). Names here show in the Proto
   // column, so "protocol" colour rules can match them. Listing port_names replaces this whole list.

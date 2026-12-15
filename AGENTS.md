@@ -79,6 +79,7 @@ internal/oui/
 internal/config/
   default.jsonc             every default setting; embedded, and written out as the user's file
   config.go                 Config: Load (merges the file over the defaults), Validate, Save, Path
+  blocklists.go             Blocklist, BlocklistDir and BlocklistFiles: the listed blocklists, then the folder's files
   jsonc.go                  comments/trailing commas (strip) and in-place updates (patch) for Save
 internal/ui/
   globals.go                fixed values: packet limits and timing, limits of the views of totals
@@ -110,7 +111,7 @@ internal/ui/
   mouse.go                  scrollWheel (the wheel as arrow keys) and click: tabs, rows, graph hosts, the detail pane
   version.go                buildCommit (from the binary's build info) and titleLine, which puts it top right
   options.go                the analysis options popup (o)
-  prefs.go                  Prefs (settings + file path, shared by pointer); saves popup changes
+  prefs.go                  Prefs (settings + file path, shared by pointer; the blocklists main loaded, ListInfo); saves popup changes
   setup.go                  setup screen: pick interface + filter, then hands over to the packet view
   style/style.go            the UI's own colours and the text styles every screen shares
   widget/                   pieces that know no screen:

@@ -11,6 +11,9 @@ tabs:
   columns the packet list shows, in what order. Extra columns: Captured
   length, TTL, TCP flags and TCP problem.
 - **Memory:** how many packets to keep, and the disk cache.
+- **Blocklists:** the blocklist folder and the lists loaded, with their
+  level, entries and skipped lines. Read only: lists are set in the
+  settings file and the folder (see [Blocklists](analysis.md#blocklists)).
 - **Colours:** row colours on or off, one switch per kind of traffic, and
   colour rules. On `+ add`, type a port (`8080`), part of a process name
   (`chrome`) or `proto:NAME` (`proto:SSH`). Rules win over the traffic
@@ -36,6 +39,7 @@ rewrites the values that changed.
 | `colour_rules` | each `"port"`, `"process"` or `"protocol"` with a `"colour"` from the palette |
 | `scan` | port scans from the Map tab: `ports`, `tcp`, `udp`, `random`, `parallel` (1 to 1000), `timeout_ms` (50 to 60000), `delay_ms` (0 to 60000), `banners`; `sweep_delay_ms` (0 to 60000) for finding quiet hosts; `trace_max_hops` (1 to 64), `trace_wait_ms` (50 to 60000) and `trace_probes` (1 to 5) for trace routes |
 | `blocklists` | files of known-bad hosts you downloaded, each `{"path", "name", "level"}`: `name` defaults to the file's name, `level` (`info`, `warn`, `high`) to `high`. See [Blocklists](analysis.md#blocklists) |
+| `blocklist_folder` | a folder whose files are all loaded as blocklists; relative to the settings file's folder, `""` turns it off (default `blocklists`) |
 | `port_names` | port names that override `/etc/services`, e.g. `"53": "DNS"` |
 
 Colours are hex (`"#ff5f5f"`) or ANSI 256 numbers. `light` is for light

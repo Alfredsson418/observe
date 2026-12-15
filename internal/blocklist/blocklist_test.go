@@ -146,12 +146,16 @@ func TestLoad(t *testing.T) {
 	if err := os.WriteFile(path, []byte(sample), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	l, warnings, err := Load([]File{{Name: "malware", Path: path}})
+	l, stats, err := Load([]File{{Name: "malware", Path: path}, {Name: "again", Path: path}})
 	if err != nil || l.Len() == 0 {
 		t.Fatalf("len %d, err %v", l.Len(), err)
 	}
-	if len(warnings) != 1 || !strings.Contains(warnings[0], "blocklist malware: skipped 3 lines") {
-		t.Errorf("warnings %q", warnings)
+	if len(stats) != 2 || stats[0].Entries != l.Len() || stats[1].Entries != 0 ||
+		!strings.Contains(stats[0].Warning(), "blocklist malware: skipped 3 lines") {
+		t.Errorf("stats %+v", stats)
+	}
+	if (Stat{Name: "clean"}).Warning() != "" {
+		t.Error("a list with nothing skipped needs no warning")
 	}
 	_, _, err = Load([]File{{Name: "gone", Path: filepath.Join(dir, "gone.txt")}})
 	if err == nil || !strings.Contains(err.Error(), "blocklist gone") {

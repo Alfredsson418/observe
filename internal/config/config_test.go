@@ -2,6 +2,7 @@ package config
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -290,5 +291,55 @@ func TestBlocklists(t *testing.T) {
 	}
 	if got := cfg.Blocklists[1].File(); got != "/x/ads.txt" {
 		t.Errorf("File() = %q", got)
+	}
+}
+
+// TestBlocklistFolder checks the blocklist folder: by default next to the
+// settings file; its files load after the listed ones, by name, without
+// hidden files and folders; a file the settings list keeps their name and
+// level; a name already taken is skipped with a warning; and a missing or
+// turned-off folder adds nothing.
+func TestBlocklistFolder(t *testing.T) {
+	dir := t.TempDir()
+	settings := filepath.Join(dir, "config.jsonc")
+	folder := filepath.Join(dir, "blocklists")
+	for _, name := range []string{"b-ads.txt", "a-malware.hosts", ".DS_Store", "listed.txt", "ads.txt"} {
+		if err := os.MkdirAll(folder, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(folder, name), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	os.Mkdir(filepath.Join(folder, "old"), 0o755)
+
+	cfg := Default()
+	if got := cfg.BlocklistDir(settings); got != folder {
+		t.Errorf("default folder %q, want %q", got, folder)
+	}
+	cfg.Blocklists = []Blocklist{{Path: filepath.Join(folder, "listed.txt"), Level: "info"}, {Path: "/elsewhere/ads.txt"}}
+	lists, warnings, err := cfg.BlocklistFiles(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, b := range lists {
+		names = append(names, fmt.Sprintf("%s:%s:%v", b.ListName(), b.Level, b.Folder))
+	}
+	want := "listed:info:false ads::false a-malware::true b-ads::true"
+	if strings.Join(names, " ") != want {
+		t.Errorf("lists %q, want %q", strings.Join(names, " "), want)
+	}
+	if len(warnings) != 1 || !strings.Contains(warnings[0], "skipped ads.txt, another list is called ads") {
+		t.Errorf("warnings %q", warnings)
+	}
+
+	cfg.BlocklistFolder = ""
+	if lists, _, _ := cfg.BlocklistFiles(settings); len(lists) != 2 {
+		t.Errorf("folder off: %d lists", len(lists))
+	}
+	cfg.BlocklistFolder = "nowhere"
+	if lists, _, err := cfg.BlocklistFiles(settings); len(lists) != 2 || err != nil {
+		t.Errorf("missing folder: %d lists, %v", len(lists), err)
 	}
 }

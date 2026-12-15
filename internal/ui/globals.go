@@ -137,3 +137,7 @@ const (
 	// brought up to date.
 	alertCountInterval = time.Second
 )
+
+// blocklistPathWidth is the most cells the options popup's Blocklists tab
+// gives the blocklist folder's path, so the popup stays narrow.
+const blocklistPathWidth = 44

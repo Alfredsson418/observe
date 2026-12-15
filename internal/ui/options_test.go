@@ -364,7 +364,7 @@ func TestOptionsTabs(t *testing.T) {
 		}
 		m = send(m, key("tab"))
 	}
-	if !slices.Equal(seen, []int{optTabFilter, optTabDisplay, optTabMemory, optTabColours, optTabFilter}) {
+	if !slices.Equal(seen, []int{optTabFilter, optTabDisplay, optTabMemory, optTabBlocklists, optTabColours, optTabFilter}) {
 		t.Fatalf("tab went through %v", seen)
 	}
 	back := tea.KeyMsg{Type: tea.KeyShiftTab}
@@ -391,4 +391,49 @@ func defaultList(cols []widget.Column) widget.List {
 	l.SetColumns(cols)
 	l.ApplyConfig(config.Default())
 	return l
+}
+
+// TestOptionsBlocklists checks the Blocklists tab: the folder and each
+// loaded list with its level, entries, where it came from and skipped
+// lines; how to add lists when there are none; that it changes nothing;
+// and that a long folder path keeps the popup's width.
+func TestOptionsBlocklists(t *testing.T) {
+	m, _ := filterable(t, 2)
+	width := lipgloss.Width(send(m, key("o")).optionsView())
+	m.prefs.BlocklistDir = "/home/me/.config/observe/blocklists"
+	open := func(m Model) string {
+		m = send(m, key("o"), key("tab"), key("tab"), key("tab"))
+		if m.options.cursor != optBlocklists {
+			t.Fatalf("on row %d, want the Blocklists row", m.options.cursor)
+		}
+		if next := send(m, key(" "), key("enter"), down); next.options.cursor != optBlocklists {
+			t.Error("the Blocklists tab has one row and nothing to toggle")
+		}
+		return stripANSI(m.optionsView())
+	}
+	if box := open(m); !containsAll(box, "[Blocklists]", "Folder: /home/me/.config/observe/blocklists", "no lists in it yet",
+		"No blocklists loaded", "edit blocklists in the settings file") {
+		t.Errorf("no lists:\n%s", box)
+	}
+
+	m.prefs.Blocklists = []ListInfo{
+		{Name: "malware", Path: "/x/malware.txt", Entries: 1753},
+		{Name: "adguard_dns", Path: "/home/me/.config/observe/blocklists/adguard_dns.txt", Level: "info", Folder: true, Entries: 205451, Skipped: 529},
+	}
+	box := open(m)
+	if !containsAll(box, "1 list from it", "malware          high      1,753  settings",
+		"adguard_dns      info    205,451  folder  529 lines skipped", "take effect when observe starts") {
+		t.Errorf("lists:\n%s", box)
+	}
+	m.prefs.BlocklistDir = "/a/very/long/path/that/goes/on/and/on/and/on/to/the/observe/blocklists"
+	if box := open(m); !strings.Contains(box, "Folder: …") {
+		t.Errorf("a long folder should be cut at its start:\n%s", box)
+	}
+	if w := lipgloss.Width(send(m, key("o")).optionsView()); w != width {
+		t.Errorf("the popup is %d wide with lists, want %d", w, width)
+	}
+	m.prefs.BlocklistDir = ""
+	if box := open(m); !strings.Contains(box, "Folder: turned off") {
+		t.Errorf("no folder:\n%s", box)
+	}
 }

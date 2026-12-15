@@ -45,28 +45,45 @@ func New() *Lists {
 	return &Lists{domains: map[string]string{}, allowed: map[string][]string{}, addrs: map[netip.Addr]string{}, networks: map[netip.Prefix]string{}}
 }
 
-// Load reads files in order. It returns the lists, and a warning for each
-// file with lines it didn't understand (which it skips), saying how many
-// and quoting the first. It returns an error, naming the list, if a file
-// can't be read.
-func Load(files []File) (*Lists, []string, error) {
+// Stat says how loading one list went: its name, how many entries it
+// added (hosts an earlier list already has don't count), and how many
+// lines it skipped, with the first of them (see Add).
+type Stat struct {
+	Name         string
+	Entries      int
+	Skipped      int
+	FirstSkipped string
+}
+
+// Warning returns what to tell the user about s: how many lines were
+// skipped and the first of them, or "" if none were.
+func (s Stat) Warning() string {
+	if s.Skipped == 0 {
+		return ""
+	}
+	return fmt.Sprintf("blocklist %s: skipped %d lines it doesn't understand, first %s", s.Name, s.Skipped, s.FirstSkipped)
+}
+
+// Load reads files in order. It returns the lists and how loading each
+// file went, in the same order. It returns an error, naming the list, if a
+// file can't be read.
+func Load(files []File) (*Lists, []Stat, error) {
 	l := New()
-	var warnings []string
-	for _, f := range files {
+	stats := make([]Stat, len(files))
+	for i, f := range files {
 		r, err := os.Open(f.Path)
 		if err != nil {
 			return nil, nil, fmt.Errorf("blocklist %s: %w", f.Name, err)
 		}
+		before := l.Len()
 		bad, first, err := l.Add(f.Name, r)
 		r.Close()
 		if err != nil {
 			return nil, nil, fmt.Errorf("blocklist %s: reading %s: %w", f.Name, f.Path, err)
 		}
-		if bad > 0 {
-			warnings = append(warnings, fmt.Sprintf("blocklist %s: skipped %d lines it doesn't understand, first %s", f.Name, bad, first))
-		}
+		stats[i] = Stat{Name: f.Name, Entries: l.Len() - before, Skipped: bad, FirstSkipped: first}
 	}
-	return l, warnings, nil
+	return l, stats, nil
 }
 
 // Add reads the list called name from r, one entry per line: an IP

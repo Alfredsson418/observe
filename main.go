@@ -111,22 +111,35 @@ func loadPrefs(path string) *ui.Prefs {
 	return &ui.Prefs{Config: cfg, Path: path}
 }
 
-// loadLists reads the blocklists the settings in prefs name, for every
-// capture to share. Lines it doesn't understand are skipped, and the
-// warnings about them go in prefs for the packet view to show. It returns
-// nil when there are no lists, and exits with status 1, saying how to fix
-// it, if a list can't be read.
+// loadLists reads the blocklists the settings in prefs list and those in
+// the blocklist folder, for every capture to share, and records in prefs
+// what was loaded (for the options popup) and any warnings (for the packet
+// view to show). It returns nil when there are no lists, and exits with
+// status 1, saying how to fix it, if a list or the folder can't be read.
 func loadLists(prefs *ui.Prefs) *blocklist.Lists {
-	if len(prefs.Config.Blocklists) == 0 {
+	prefs.BlocklistDir = prefs.Config.BlocklistDir(prefs.Path)
+	found, warnings, err := prefs.Config.BlocklistFiles(prefs.Path)
+	if err != nil {
+		fail(fmt.Errorf("%w\nfix it, or change blocklist_folder in %s", err, prefs.Path))
+	}
+	if len(found) == 0 {
 		return nil
 	}
-	var files []blocklist.File
-	for _, b := range prefs.Config.Blocklists {
-		files = append(files, blocklist.File{Name: b.ListName(), Path: b.File()})
+	files := make([]blocklist.File, len(found))
+	for i, b := range found {
+		files[i] = blocklist.File{Name: b.ListName(), Path: b.File()}
 	}
-	lists, warnings, err := blocklist.Load(files)
+	lists, stats, err := blocklist.Load(files)
 	if err != nil {
-		fail(fmt.Errorf("%w\nfix or remove it under blocklists in %s", err, prefs.Path))
+		fail(fmt.Errorf("%w\nfix or remove it (blocklists and blocklist_folder in %s)", err, prefs.Path))
+	}
+	prefs.Blocklists = make([]ui.ListInfo, len(found))
+	for i, b := range found {
+		prefs.Blocklists[i] = ui.ListInfo{Name: b.ListName(), Path: b.File(), Level: b.Level, Folder: b.Folder,
+			Entries: stats[i].Entries, Skipped: stats[i].Skipped}
+		if w := stats[i].Warning(); w != "" {
+			warnings = append(warnings, w)
+		}
 	}
 	prefs.Warning = strings.Join(warnings, "; ")
 	return lists

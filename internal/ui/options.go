@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strconv"
@@ -9,6 +10,7 @@ import (
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/mattn/go-runewidth"
 
 	"github.com/Alfredsson418/observe/internal/config"
 	"github.com/Alfredsson418/observe/internal/ui/style"
@@ -17,7 +19,7 @@ import (
 
 // Rows of the options popup, top to bottom: the filter field, the host
 // names switch, one row per column of the packet list, the memory limit,
-// the disk cache switch, the colours switch,
+// the disk cache switch, the blocklists (read only), the colours switch,
 // one toggle per entry in widget.ClassInfo, one row per colour rule, and finally
 // the row for adding a rule. Rows after the classes move as rules are
 // added, so use firstRuleRow and addRuleRow for them.
@@ -27,22 +29,24 @@ const (
 	optFirstColumn                               // first column row; there are numColumns
 	optMaxPackets  = optFirstColumn + numColumns // packets kept in memory (←/→)
 	optDiskCache   = optMaxPackets + 1           // disk cache on/off
-	optColours     = optDiskCache + 1            // colour rows on/off
+	optBlocklists  = optDiskCache + 1            // the blocklists loaded (nothing to change)
+	optColours     = optBlocklists + 1           // colour rows on/off
 	optFirstClass  = optColours + 1              // first class toggle
 )
 
 // Tabs of the options popup, left to right. Each holds a run of rows: see
 // optionTab and tabRows.
 const (
-	optTabFilter  = iota // the display filter
-	optTabDisplay        // host names and columns
-	optTabMemory         // the memory limit and disk cache
-	optTabColours        // colour switches and colour rules
+	optTabFilter     = iota // the display filter
+	optTabDisplay           // host names and columns
+	optTabMemory            // the memory limit and disk cache
+	optTabBlocklists        // the blocklists loaded, read only
+	optTabColours           // colour switches and colour rules
 	numOptTabs
 )
 
 // optTabNames are the popup tabs' names, by tab.
-var optTabNames = [numOptTabs]string{"Filter", "Display", "Memory", "Colours"}
+var optTabNames = [numOptTabs]string{"Filter", "Display", "Memory", "Blocklists", "Colours"}
 
 // optionTab returns the popup tab that row is on.
 func optionTab(row int) int {
@@ -51,8 +55,10 @@ func optionTab(row int) int {
 		return optTabFilter
 	case row < optMaxPackets:
 		return optTabDisplay
-	case row < optColours:
+	case row < optBlocklists:
 		return optTabMemory
+	case row == optBlocklists:
+		return optTabBlocklists
 	}
 	return optTabColours
 }
@@ -66,6 +72,8 @@ func (m Model) tabRows(tab int) (first, last int) {
 		return optHostnames, optFirstColumn + numColumns - 1
 	case optTabMemory:
 		return optMaxPackets, optDiskCache
+	case optTabBlocklists:
+		return optBlocklists, optBlocklists
 	}
 	return optColours, m.addRuleRow()
 }
@@ -439,7 +447,8 @@ func (m Model) optionsView() string {
 // optionsBody returns the lines of popup tab tab and the line the
 // highlighted row is on (0 if it isn't on this tab): the filter field with
 // its error or result; the host names switch and one checkbox per column;
-// the memory limit and disk cache switch with a note on them; or the
+// the memory limit and disk cache switch with a note on them; the
+// blocklists loaded (see blocklistLines); or the
 // colours switch, one checkbox per class (each name in its own colour,
 // dimmed when off), the colour rules (each in its colour) and the add-rule
 // row with its error or result.
@@ -497,6 +506,12 @@ func (m Model) optionsBody(tab int) ([]string, int) {
 		}
 		note(m.options.memErr, m.options.memStatus, idle)
 
+	case optTabBlocklists:
+		lines := m.blocklistLines()
+		body = append(body, style.PopupHeader.Render("Blocklists")+style.Dim.Render("  read only: set in the settings file"))
+		add(optBlocklists, lines[0])
+		body = append(body, lines[1:]...)
+
 	case optTabColours:
 		add(optColours, check(!m.list.Plain)+"Colour rows")
 		for i, c := range widget.ClassInfo {
@@ -537,6 +552,8 @@ func (m Model) optionsHelpFor(row int) string {
 		return "space toggle · ↑/↓ move · tab next tab · esc close"
 	case row == optMaxPackets:
 		return "←/→ fewer/more · ↑/↓ move · tab next tab · esc close"
+	case row == optBlocklists:
+		return "edit blocklists in the settings file · tab next tab · esc close"
 	case row == optFilter:
 		return "type a filter · enter apply · tab next tab · esc close"
 	case row == m.addRuleRow():
@@ -545,4 +562,64 @@ func (m Model) optionsHelpFor(row int) string {
 		return "←/→ colour · d remove · ↑/↓ move · tab next tab · esc close"
 	}
 	return "space toggle · a all · n none · ↑/↓ move · tab next tab · esc close"
+}
+
+// blocklistLines returns the Blocklists tab's lines under its title: the
+// folder searched for lists and how many came from it, then a table of
+// the lists loaded (name, level, entries, where from, lines skipped), or
+// how to add lists when there are none. Long values are cut, so the popup
+// stays narrow.
+func (m Model) blocklistLines() []string {
+	lists, dir := m.prefs.Blocklists, m.prefs.BlocklistDir
+	fromFolder := 0
+	for _, l := range lists {
+		if l.Folder {
+			fromFolder++
+		}
+	}
+	folder := "Folder: turned off" + style.Dim.Render("  (blocklist_folder is empty)")
+	if dir != "" {
+		from := "no lists in it yet"
+		switch {
+		case fromFolder == 1:
+			from = "1 list from it"
+		case fromFolder > 1:
+			from = fmt.Sprintf("%d lists from it", fromFolder)
+		}
+		folder = "Folder: " + shortPath(dir, blocklistPathWidth) + style.Dim.Render("  "+from)
+	}
+	lines := []string{folder, ""}
+	if len(lists) == 0 {
+		return append(lines,
+			style.Dim.Render("  No blocklists loaded. Put list files in the folder,"),
+			style.Dim.Render(`  or list them under "blocklists" in the settings file,`),
+			style.Dim.Render("  and start observe again. See docs/analysis.md."))
+	}
+	lines = append(lines, style.PopupHeader.Render(fmt.Sprintf("  %-16s %-5s %9s  %s", "List", "Level", "Entries", "From")))
+	for _, l := range lists {
+		from := "settings"
+		if l.Folder {
+			from = "folder"
+		}
+		line := fmt.Sprintf("  %-16s %-5s %9s  %s", runewidth.Truncate(l.Name, 16, "…"), cmp.Or(l.Level, "high"),
+			thousands(l.Entries), from)
+		if l.Skipped > 0 {
+			line += style.Warn.Render(fmt.Sprintf("  %s lines skipped", thousands(l.Skipped)))
+		}
+		lines = append(lines, line)
+	}
+	return append(lines, "", style.Dim.Render("  Changes to the lists take effect when observe starts."))
+}
+
+// shortPath returns path cut to at most w cells by dropping its start, so
+// the file and the folders nearest it stay readable.
+func shortPath(path string, w int) string {
+	if runewidth.StringWidth(path) <= w {
+		return path
+	}
+	r := []rune(path)
+	for len(r) > 0 && runewidth.StringWidth(string(r))+1 > w {
+		r = r[1:]
+	}
+	return "…" + string(r)
 }

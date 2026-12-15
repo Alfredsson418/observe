@@ -23,6 +23,19 @@ type Prefs struct {
 	// Warning is a problem found while loading, such as blocklist lines
 	// that were skipped, for the first packet view to show once; "" if none.
 	Warning string
+	// Blocklists are the blocklists loaded, for the options popup to show,
+	// and BlocklistDir the folder searched for more ("" if turned off).
+	Blocklists   []ListInfo
+	BlocklistDir string
+}
+
+// ListInfo is what the options popup shows about one loaded blocklist: its
+// name, file, alert level ("" for high), whether it came from the
+// blocklist folder, the entries it added and the lines it skipped.
+type ListInfo struct {
+	Name, Path, Level string
+	Folder            bool
+	Entries, Skipped  int
 }
 
 // KnownIDs returns the ids the settings file may use for classes of

@@ -54,13 +54,22 @@ files are never overwritten.
 
 observe can check every packet against lists of known-bad hosts
 (malware, trackers, phishing). It never downloads them: get the files
-yourself and list them under `blocklists` in the settings file:
+yourself and put them in the blocklist folder, `blocklists` next to the
+settings file (normally `~/.config/observe/blocklists`; see
+`blocklist_folder`). Every file in it is loaded when observe starts, named
+after the file, at alert level `high`. To use a list elsewhere, or to give
+one a name or a level, list it under `blocklists` in the settings file:
 
 ```jsonc
 "blocklists": [
-  { "path": "~/lists/malware.txt", "name": "malware", "level": "high" }
+  { "path": "~/.config/observe/blocklists/adguard.txt", "level": "info" },
+  { "path": "~/lists/malware.txt", "name": "malware" }
 ]
 ```
+
+The options popup's Blocklists tab (`o`, then `tab`) shows the folder and
+every list loaded: its level, how many entries it added, whether it came
+from the folder or the settings, and how many lines were skipped.
 
 A file has one entry per line: an IP address or a network (`10.0.0.0/8`),
 maybe followed by numbers (`203.0.113.7 5`); a domain (its subdomains match

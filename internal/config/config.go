@@ -113,46 +113,10 @@ type Config struct {
 	PortNames  map[uint16]string `json:"port_names"`   // names that beat /etc/services
 	Scan       Scan              `json:"scan"`         // port scans from the Map tab
 	Blocklists []Blocklist       `json:"blocklists"`   // files of known-bad hosts, checked in order
+	// BlocklistFolder holds more lists, every file in it loaded (see
+	// BlocklistFiles); relative to the settings file's folder.
+	BlocklistFolder string `json:"blocklist_folder"`
 }
-
-// Blocklist is one file of known-bad hosts the user downloaded: where it
-// is, what alerts and the "listed" filter call it, and how serious a
-// match is.
-type Blocklist struct {
-	Path  string `json:"path"`  // the file; a leading ~/ is the home directory
-	Name  string `json:"name"`  // "" for the file's name without its extension
-	Level string `json:"level"` // "info", "warn" or "high"; "" for high
-}
-
-// ListName returns what b is called: its name, or else its file's name
-// without the extension.
-func (b Blocklist) ListName() string {
-	if b.Name != "" {
-		return b.Name
-	}
-	base := filepath.Base(b.Path)
-	return strings.TrimSuffix(base, filepath.Ext(base))
-}
-
-// File returns b's path with a leading ~/ replaced by the home directory
-// of the user who ran observe (the one behind sudo, as for Path). It
-// returns the path as it is if there is no ~/ or no home is found.
-func (b Blocklist) File() string {
-	rest, ok := strings.CutPrefix(b.Path, "~/")
-	if !ok {
-		return b.Path
-	}
-	if u := sudoUser(); u != nil {
-		return filepath.Join(u.HomeDir, rest)
-	}
-	if home, err := os.UserHomeDir(); err == nil {
-		return filepath.Join(home, rest)
-	}
-	return b.Path
-}
-
-// BlocklistLevels are the alert levels a blocklist may have.
-var BlocklistLevels = []string{"info", "warn", "high"}
 
 // Default returns the default settings from default.jsonc. It panics if
 // that file is broken, which the tests rule out.
