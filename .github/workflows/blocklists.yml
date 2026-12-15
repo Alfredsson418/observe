@@ -1,0 +1,36 @@
+# Checks that every blocklist docs/analysis.md links still downloads and
+# parses: on pull requests that change the parser or those links, every
+# Monday (lists move and change their format without a commit here), and by
+# hand. It needs the network, so it is a separate test (build tag
+# livelists) that `go test ./...` leaves out. See CONTRIBUTING.md.
+name: Blocklists
+
+on:
+  pull_request:
+    branches: [main, dev]
+    paths:
+      - internal/blocklist/**
+      - docs/analysis.md
+      - .github/workflows/blocklists.yml
+  schedule:
+    - cron: "41 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linked-lists:
+    name: Linked blocklists
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Download and parse every linked list
+        run: go test -tags livelists -run TestLinkedLists -v -timeout 10m ./internal/blocklist
