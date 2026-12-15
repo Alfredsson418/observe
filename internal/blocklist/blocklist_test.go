@@ -18,13 +18,19 @@ const sample = `# a comment
 198.51.100.0/24 ; SBL123 (Spamhaus DROP)
 ; a Spamhaus comment
 2001:db8::/32
+192.0.2.55	7
 bad.example
 *.wild.example
 0.0.0.0 ads.example tracker.example  # hosts format
 127.0.0.1 localhost
+255.255.255.255 broadcasthost
 ||adblock.example^
-||adblock-opts.example^$third-party
+||adblock-opts.example^$important
+||nocaret.example
+||blocked.example^
+@@||good.blocked.example^|
 ||example.com/path^
+||ads*.example^
 not a line
 `
 
@@ -33,7 +39,7 @@ func sampleLists(t *testing.T) *Lists {
 	t.Helper()
 	l := New()
 	bad, first, err := l.Add("test", strings.NewReader(sample))
-	if err != nil || bad != 2 || first != `line 13: "||example.com/path^"` {
+	if err != nil || bad != 3 || first != `line 18: "||example.com/path^"` {
 		t.Fatalf("bad %d, first %q, err %v", bad, first, err)
 	}
 	return l
@@ -44,19 +50,21 @@ func sampleLists(t *testing.T) *Lists {
 func TestLookups(t *testing.T) {
 	l := sampleLists(t)
 	for _, name := range []string{"bad.example", "x.y.BAD.example.", "wild.example", "a.wild.example",
-		"ads.example", "tracker.example", "adblock.example", "adblock-opts.example"} {
+		"ads.example", "tracker.example", "adblock.example", "adblock-opts.example", "nocaret.example",
+		"blocked.example", "other.blocked.example"} {
 		if list, ok := l.Domain(name); !ok || list != "test" {
 			t.Errorf("%q not found", name)
 		}
 	}
-	for _, name := range []string{"example", "good.example", "localhost", "notbad.example", ""} {
+	for _, name := range []string{"example", "good.example", "localhost", "notbad.example", "",
+		"good.blocked.example", "x.good.blocked.example"} {
 		if _, ok := l.Domain(name); ok {
 			t.Errorf("%q found", name)
 		}
 	}
 	for addr, want := range map[string]bool{
 		"203.0.113.7": true, "::ffff:203.0.113.7": true, "198.51.100.200": true, "2001:db8:1::5": true,
-		"203.0.113.8": false, "198.51.101.1": false, "2001:db9::1": false, "0.0.0.0": false,
+		"192.0.2.55": true, "203.0.113.8": false, "255.255.255.255": false, "198.51.101.1": false, "2001:db9::1": false, "0.0.0.0": false,
 	} {
 		if _, ok := l.Addr(netip.MustParseAddr(addr)); ok != want {
 			t.Errorf("%s: listed %v", addr, ok)
@@ -65,6 +73,20 @@ func TestLookups(t *testing.T) {
 	var none *Lists
 	if _, ok := none.Domain("bad.example"); ok || none.Len() != 0 {
 		t.Error("nil lists should list nothing")
+	}
+}
+
+// TestExceptionsStayInTheirList checks that an adblock exception only
+// stops matches of its own list.
+func TestExceptionsStayInTheirList(t *testing.T) {
+	l := New()
+	l.Add("ads", strings.NewReader("||cdn.example^\n@@||ok.cdn.example^\n"))
+	l.Add("malware", strings.NewReader("ok.cdn.example\n"))
+	if list, _ := l.Domain("ok.cdn.example"); list != "malware" {
+		t.Errorf("ok.cdn.example on %q, want malware", list)
+	}
+	if list, _ := l.Domain("x.cdn.example"); list != "ads" {
+		t.Errorf("x.cdn.example on %q, want ads", list)
 	}
 }
 
@@ -128,7 +150,7 @@ func TestLoad(t *testing.T) {
 	if err != nil || l.Len() == 0 {
 		t.Fatalf("len %d, err %v", l.Len(), err)
 	}
-	if len(warnings) != 1 || !strings.Contains(warnings[0], "blocklist malware: skipped 2 lines") {
+	if len(warnings) != 1 || !strings.Contains(warnings[0], "blocklist malware: skipped 3 lines") {
 		t.Errorf("warnings %q", warnings)
 	}
 	_, _, err = Load([]File{{Name: "gone", Path: filepath.Join(dir, "gone.txt")}})

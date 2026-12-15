@@ -28,9 +28,12 @@ type File struct {
 // Lists holds every loaded list's entries, each pointing to the name of
 // the list it came from (the first list wins when two list one host):
 // domains (which match their subdomains too), single addresses, and
-// networks by prefix length, with the lengths in use for each family.
+// networks by prefix length, with the lengths in use for each family; and
+// the domains each list makes an exception for (adblock "@@" rules), with
+// their subdomains.
 type Lists struct {
 	domains  map[string]string
+	allowed  map[string][]string
 	addrs    map[netip.Addr]string
 	networks map[netip.Prefix]string
 	bits4    []int
@@ -39,7 +42,7 @@ type Lists struct {
 
 // New returns lists with no entries.
 func New() *Lists {
-	return &Lists{domains: map[string]string{}, addrs: map[netip.Addr]string{}, networks: map[netip.Prefix]string{}}
+	return &Lists{domains: map[string]string{}, allowed: map[string][]string{}, addrs: map[netip.Addr]string{}, networks: map[netip.Prefix]string{}}
 }
 
 // Load reads files in order. It returns the lists, and a warning for each
@@ -67,11 +70,16 @@ func Load(files []File) (*Lists, []string, error) {
 }
 
 // Add reads the list called name from r, one entry per line: an IP
-// address, a network ("10.0.0.0/8"), a domain ("bad.example", or
-// "*.bad.example"), a hosts-file line ("0.0.0.0 bad.example", whose names
-// without a dot, such as localhost, are skipped), or an adblock domain rule
-// ("||bad.example^"). Blank lines and comments (from # or ;, as in
-// Spamhaus's DROP list, or lines starting with !) are skipped. It returns how many other lines it skipped and the
+// address or a network ("10.0.0.0/8"), alone or followed by numbers
+// (IPsum's "203.0.113.7	5"); a domain ("bad.example", or
+// "*.bad.example"); a hosts-file line, an address and names, of which
+// only the names are listed ("0.0.0.0 bad.example"; names without a dot,
+// such as localhost, are skipped); or an adblock domain rule ("||bad.example^",
+// "||bad.example", with $important at most), or an exception to the
+// list's other rules ("@@||good.bad.example^|"). Blank lines and comments
+// (from # or ;, as in Spamhaus's DROP list, or lines starting with !) are
+// skipped. Other lines, such as adblock rules with wildcards or regular
+// expressions, are not understood: it returns how many it skipped and the
 // first of them as `line N: "text"`, and an error if r fails.
 func (l *Lists) Add(name string, r io.Reader) (bad int, first string, err error) {
 	sc := bufio.NewScanner(r)
@@ -103,18 +111,25 @@ func (l *Lists) addLine(name, line string) bool {
 	case len(fields) == 1:
 		return l.addEntry(name, fields[0])
 	}
-	if _, err := netip.ParseAddr(fields[0]); err != nil {
-		return false
-	}
-	for _, host := range fields[1:] { // a hosts file: the address is a sink
-		if !strings.Contains(host, ".") {
-			continue // localhost, broadcasthost and the like
+	_, err := netip.ParseAddr(fields[0])
+	numbers := !strings.ContainsFunc(strings.Join(fields[1:], ""), func(r rune) bool { return r < '0' || r > '9' })
+	switch {
+	case err == nil && !numbers:
+		// A hosts file: the names point at a sink, and only they are listed.
+		for _, host := range fields[1:] {
+			if !strings.Contains(host, ".") {
+				continue // localhost, broadcasthost and the like
+			}
+			if !l.addDomain(name, host) {
+				return false
+			}
 		}
-		if !l.addDomain(name, host) {
-			return false
-		}
+		return true
+	case err == nil || strings.Contains(fields[0], "/"):
+		// An address or a network, then numbers such as IPsum's count.
+		return l.addEntry(name, fields[0])
 	}
-	return true
+	return false
 }
 
 // addEntry adds s, a lone entry of list name: a network, an address, an
@@ -142,14 +157,40 @@ func (l *Lists) addEntry(name, s string) bool {
 		}
 		return true
 	}
-	if rule, ok := strings.CutPrefix(s, "||"); ok {
-		domain, opts, found := strings.Cut(rule, "^")
-		if !found || (opts != "" && !strings.HasPrefix(opts, "$")) {
+	if rule, ok := strings.CutPrefix(s, "@@"); ok {
+		d, ok := adblockDomain(rule)
+		if !ok || !validDomain(d) {
 			return false
 		}
-		return l.addDomain(name, domain)
+		if !slices.Contains(l.allowed[d], name) {
+			l.allowed[d] = append(l.allowed[d], name)
+		}
+		return true
+	}
+	if d, ok := adblockDomain(s); ok {
+		return l.addDomain(name, d)
+	}
+	if strings.HasPrefix(s, "|") {
+		return false
 	}
 	return l.addDomain(name, strings.TrimPrefix(s, "*."))
+}
+
+// adblockDomain returns the domain of s, an adblock rule for a domain and
+// its subdomains: "||bad.example^", maybe followed by "|" or the option
+// "$important", or "||bad.example" alone. It returns false if s isn't one,
+// such as a rule with other options, which change what it means.
+func adblockDomain(s string) (string, bool) {
+	rule, ok := strings.CutPrefix(s, "||")
+	if !ok {
+		return "", false
+	}
+	d, rest, _ := strings.Cut(rule, "^")
+	switch strings.TrimSuffix(rest, "|") {
+	case "", "$important":
+		return d, true
+	}
+	return "", false
 }
 
 // addDomain adds domain d to list name, in lower case without a trailing
@@ -157,6 +198,16 @@ func (l *Lists) addEntry(name, s string) bool {
 // and dots, with no empty label.
 func (l *Lists) addDomain(name, d string) bool {
 	d = strings.TrimSuffix(strings.ToLower(d), ".")
+	if !validDomain(d) {
+		return false
+	}
+	setOnce(l.domains, d, name)
+	return true
+}
+
+// validDomain reports whether d, in lower case without a trailing dot, is
+// a domain name: letters, digits, -, _ and dots, with no empty label.
+func validDomain(d string) bool {
 	if d == "" {
 		return false
 	}
@@ -165,7 +216,6 @@ func (l *Lists) addDomain(name, d string) bool {
 			return false
 		}
 	}
-	setOnce(l.domains, d, name)
 	return true
 }
 
@@ -196,14 +246,18 @@ func (l *Lists) Len() int {
 
 // Domain returns the list that names host, a DNS name, or one of the
 // domains above it (so "x.bad.example" is on a list of "bad.example"), and
-// false if none does or l is nil. Case and a trailing dot don't matter.
+// false if none does or l is nil. A list's exception for host or a domain
+// between it and the listed one (adblock "@@") keeps that list from
+// matching. Case and a trailing dot don't matter.
 func (l *Lists) Domain(host string) (string, bool) {
 	if l == nil || len(l.domains) == 0 {
 		return "", false
 	}
 	host = strings.TrimSuffix(strings.ToLower(host), ".")
+	var excepted []string // lists with an exception at or below this level
 	for host != "" {
-		if list, ok := l.domains[host]; ok {
+		excepted = append(excepted, l.allowed[host]...)
+		if list, ok := l.domains[host]; ok && !slices.Contains(excepted, list) {
 			return list, true
 		}
 		_, host, _ = strings.Cut(host, ".")

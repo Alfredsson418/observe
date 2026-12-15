@@ -62,11 +62,13 @@ yourself and list them under `blocklists` in the settings file:
 ]
 ```
 
-A file has one entry per line: an IP address, a network (`10.0.0.0/8`), a
-domain (its subdomains match too), a hosts-file line (`0.0.0.0
-bad.example`) or an adblock rule (`||bad.example^`); `#` and `;` start a
-comment.
-Lines observe doesn't understand are skipped, and the first screen says how
+A file has one entry per line: an IP address or a network (`10.0.0.0/8`),
+maybe followed by numbers (`203.0.113.7 5`); a domain (its subdomains match
+too); a hosts-file line (`0.0.0.0 bad.example`: only the names count); or
+an adblock domain rule (`||bad.example^`), with exceptions
+(`@@||good.bad.example^`) applying to their own list. `#` and `;` start a
+comment. Adblock rules with wildcards, regular expressions or options other
+than `$important` aren't understood. Lines observe doesn't understand are skipped, and the first screen says how
 many and which was first. A list that can't be read stops observe with the
 reason.
 
@@ -80,7 +82,9 @@ check each list's terms first):
 | [abuse.ch Feodo Tracker](https://feodotracker.abuse.ch/downloads/ipblocklist.txt) | botnet command servers (short list) | addresses |
 | [Hagezi Threat Intelligence Feeds](https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/tif-onlydomains.txt) | malware, phishing and scam domains (large: about 850,000) | domains |
 | [Hagezi Pro](https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/pro-onlydomains.txt) | ads, trackers and telemetry | domains |
+| [IPsum level 3](https://raw.githubusercontent.com/stamparm/ipsum/master/levels/3.txt) | addresses on 3 or more public blocklists (level 1, or `ipsum.txt`, has every reported address and is noisier) | addresses |
 | [StevenBlack hosts](https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts) | ads and malware | hosts file |
+| [AdGuard DNS filter](https://adguardteam.github.io/AdGuardSDNSFilter/Filters/filter.txt) | ads and trackers (about 500 wildcard and regular expression rules are skipped) | adblock |
 
 The ad and tracker lists match a lot of everyday traffic, so give them
 `"level": "info"`. Avoid lists that include private networks (such as
