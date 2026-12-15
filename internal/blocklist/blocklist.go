@@ -70,8 +70,8 @@ func Load(files []File) (*Lists, []string, error) {
 // address, a network ("10.0.0.0/8"), a domain ("bad.example", or
 // "*.bad.example"), a hosts-file line ("0.0.0.0 bad.example", whose names
 // without a dot, such as localhost, are skipped), or an adblock domain rule
-// ("||bad.example^"). Blank lines and comments (from #, or lines starting
-// with !) are skipped. It returns how many other lines it skipped and the
+// ("||bad.example^"). Blank lines and comments (from # or ;, as in
+// Spamhaus's DROP list, or lines starting with !) are skipped. It returns how many other lines it skipped and the
 // first of them as `line N: "text"`, and an error if r fails.
 func (l *Lists) Add(name string, r io.Reader) (bad int, first string, err error) {
 	sc := bufio.NewScanner(r)
@@ -95,6 +95,7 @@ func (l *Lists) addLine(name, line string) bool {
 		return true // an adblock comment
 	}
 	line, _, _ = strings.Cut(line, "#")
+	line, _, _ = strings.Cut(line, ";")
 	fields := strings.Fields(line)
 	switch {
 	case len(fields) == 0:

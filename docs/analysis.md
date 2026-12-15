@@ -64,10 +64,29 @@ yourself and list them under `blocklists` in the settings file:
 
 A file has one entry per line: an IP address, a network (`10.0.0.0/8`), a
 domain (its subdomains match too), a hosts-file line (`0.0.0.0
-bad.example`) or an adblock rule (`||bad.example^`); `#` starts a comment.
+bad.example`) or an adblock rule (`||bad.example^`); `#` and `;` start a
+comment.
 Lines observe doesn't understand are skipped, and the first screen says how
 many and which was first. A list that can't be read stops observe with the
 reason.
+
+Lists that work as they are (download the file, then point `path` at it;
+check each list's terms first):
+
+| List | What | Format |
+| --- | --- | --- |
+| [Spamhaus DROP](https://www.spamhaus.org/drop/drop.txt) | networks run by criminals: don't route or peer | networks |
+| [Emerging Threats compromised IPs](https://rules.emergingthreats.net/blockrules/compromised-ips.txt) | hosts known to be compromised | addresses |
+| [abuse.ch Feodo Tracker](https://feodotracker.abuse.ch/downloads/ipblocklist.txt) | botnet command servers (short list) | addresses |
+| [Hagezi Threat Intelligence Feeds](https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/tif-onlydomains.txt) | malware, phishing and scam domains (large: about 850,000) | domains |
+| [Hagezi Pro](https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/pro-onlydomains.txt) | ads, trackers and telemetry | domains |
+| [StevenBlack hosts](https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts) | ads and malware | hosts file |
+
+The ad and tracker lists match a lot of everyday traffic, so give them
+`"level": "info"`. Avoid lists that include private networks (such as
+FireHOL level 1, which lists `10.0.0.0/8` and `192.168.0.0/16` as bogons):
+every local packet would match. abuse.ch's other exports, such as
+URLhaus, now need a free key from [auth.abuse.ch](https://auth.abuse.ch/).
 
 A packet matches when a name it asks for (DNS, TLS server name), one of its
 addresses, a name learned for them, or an address or alias a DNS answer

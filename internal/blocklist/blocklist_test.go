@@ -15,7 +15,8 @@ import (
 const sample = `# a comment
 ! an adblock comment
 203.0.113.7
-198.51.100.0/24
+198.51.100.0/24 ; SBL123 (Spamhaus DROP)
+; a Spamhaus comment
 2001:db8::/32
 bad.example
 *.wild.example
@@ -32,7 +33,7 @@ func sampleLists(t *testing.T) *Lists {
 	t.Helper()
 	l := New()
 	bad, first, err := l.Add("test", strings.NewReader(sample))
-	if err != nil || bad != 2 || first != `line 12: "||example.com/path^"` {
+	if err != nil || bad != 2 || first != `line 13: "||example.com/path^"` {
 		t.Fatalf("bad %d, first %q, err %v", bad, first, err)
 	}
 	return l
