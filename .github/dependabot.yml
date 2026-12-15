@@ -1,0 +1,15 @@
+# Weekly pull requests into dev that update Go modules and the actions the
+# workflows use (pinned to commit hashes). See CONTRIBUTING.md.
+version: 2
+updates:
+  - package-ecosystem: gomod
+    directory: /
+    target-branch: dev
+    schedule:
+      interval: weekly
+
+  - package-ecosystem: github-actions
+    directory: /
+    target-branch: dev
+    schedule:
+      interval: weekly

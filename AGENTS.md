@@ -19,8 +19,22 @@ go mod tidy               # after adding or removing imports
 Run all of `gofmt -l .`, `go vet ./...` and `go test ./...` before calling a
 change done.
 CI (`.github/workflows/ci.yml`) runs the same checks, the tests with
-`-race`, the build and a `go mod tidy` check on Linux and macOS for every
-push to main and every pull request.
+`-race`, the build and a `go mod tidy` check on Linux and macOS for pushes
+to `main` and `dev` and pull requests into them. `security.yml` adds
+`govulncheck`, CodeQL and dependency review, and `blocklists.yml` checks
+that the blocklists `docs/analysis.md` links still parse (the network test
+behind the `livelists` build tag). CONTRIBUTING.md lists every workflow.
+
+## Branches and pull requests
+
+Follow [CONTRIBUTING.md](CONTRIBUTING.md). In short: never commit to
+`main` or `dev` directly. Start each feature on its own
+`feature/<name>` branch from an up-to-date `dev` (a bug fix on
+`fix/<name>`), one feature per branch, and commit there. When it is done
+and the checks pass, it goes to `dev` by pull request. Ask before pushing
+a branch or opening a pull request, as with any outward-facing step.
+Before starting new work, check which branch you are on; if it is `main`
+or `dev`, branch first.
 
 Planned work (new tabs, with how they fit the code) is in `ROADMAP.md`.
 User documentation: `README.md` is the short overview; the details are in

@@ -1,6 +1,6 @@
 module github.com/Alfredsson418/observe
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/charmbracelet/bubbles v1.0.1

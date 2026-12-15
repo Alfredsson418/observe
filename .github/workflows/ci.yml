@@ -1,13 +1,14 @@
-# Checks every push and pull request on Linux and macOS: formatting, vet,
-# tests (with the race detector) and the build, as AGENTS.md asks before a
-# change is done. cgo is needed for libpcap: macOS has it in its SDK, Linux
+# Checks pushes to main and dev, and pull requests into them, on Linux and
+# macOS: formatting, vet, tests (with the race detector) and the build, as
+# AGENTS.md asks before a change is done (see CONTRIBUTING.md). cgo is needed for libpcap: macOS has it in its SDK, Linux
 # needs libpcap-dev.
 name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, dev]
   pull_request:
+    branches: [main, dev]
 
 permissions:
   contents: read
@@ -21,9 +22,11 @@ jobs:
         os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
 
