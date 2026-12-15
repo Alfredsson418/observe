@@ -153,6 +153,10 @@ func TestLoadErrors(t *testing.T) {
 		{"too many trace hops", `{"scan": {"trace_max_hops": 100}}`, "scan: trace_max_hops 100 is out of range"},
 		{"short trace wait", `{"scan": {"trace_wait_ms": 1}}`, "scan: trace_wait_ms 1 is out of range"},
 		{"no trace probes", `{"scan": {"trace_probes": 0}}`, "scan: trace_probes 0 is out of range"},
+		{"blocklist without path", `{"blocklists": [{"name": "x"}]}`, `each list needs a "path"`},
+		{"blocklist level", `{"blocklists": [{"path": "a.txt", "level": "critical"}]}`, `a has level "critical"; use info, warn, high`},
+		{"blocklist twice", `{"blocklists": [{"path": "x/a.txt"}, {"path": "y/A.hosts"}]}`, `two lists are called "A"`},
+		{"blocklist spaced name", `{"blocklists": [{"path": "a.txt", "name": "my list"}]}`, "can't have spaces"},
 	}
 	for _, tt := range tests {
 		path := writeFile(t, tt.body)
@@ -267,4 +271,24 @@ func writeFile(t *testing.T, body string) string {
 		t.Fatal(err)
 	}
 	return path
+}
+
+// TestBlocklists checks a valid blocklists setting: a list is called by
+// its name or else its file's name, and ~/ is the home directory.
+func TestBlocklists(t *testing.T) {
+	path := writeFile(t, `{"blocklists": [{"path": "~/lists/malware.txt", "level": "warn"}, {"path": "/x/ads.txt", "name": "ads"}]}`)
+	cfg, _, err := Load(path, ids)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Blocklists) != 2 || cfg.Blocklists[0].ListName() != "malware" || cfg.Blocklists[1].ListName() != "ads" {
+		t.Fatalf("blocklists %+v", cfg.Blocklists)
+	}
+	t.Setenv("HOME", "/home/me")
+	if got := cfg.Blocklists[0].File(); os.Geteuid() != 0 && got != filepath.Join("/home/me", "lists", "malware.txt") {
+		t.Errorf("File() = %q", got)
+	}
+	if got := cfg.Blocklists[1].File(); got != "/x/ads.txt" {
+		t.Errorf("File() = %q", got)
+	}
 }

@@ -44,7 +44,7 @@ internal/packet/            what one packet is; imports nothing of ours (but pac
   packettest/               test helpers: Build, Decode, Sample, Tagged, Names (only tests import it)
 internal/filter/
   filter.go                 Filter: matched against held packets (nil matches all); Kernel/Userspace split it
-  expr.go                   filter syntax: BPF plus "process NAME", "pid N", "problem [WORDS]", "protocol NAME", "after/before TIME"
+  expr.go                   filter syntax: BPF plus "process NAME", "pid N", "problem [WORDS]", "protocol NAME", "listed [NAME]", "after/before TIME"
   time.go                   times in filters and for t: ParseTime (clock, +since start, date); Filter.SetStart resolves them
 internal/analyze/           follows the traffic in order; each tracker is owned by one Run
   hosts.go                  HostTable: names IPs from DNS answers and TLS SNI
@@ -54,6 +54,8 @@ internal/analyze/           follows the traffic in order; each tracker is owned 
   cleartext.go              CleartextTracker: passwords sent in clear text (packet.ProblemCleartext); never shows them
   stream.go                 Reassemble: a TCP connection's data in order (Stream, Chunk), for the stream view
   globals.go                how much the trackers remember; outOfOrderTime
+internal/blocklist/
+  blocklist.go              Lists: known-bad addresses, networks, domains from the user's files (Load, Add); Check tags Packet.Listed
 internal/pcapfile/
   save.go                   Save: packets to a new file (never overwrites); .pcap/.cap classic, else pcapng
   pcapng.go                 ngWriter: streaming pcapng with process comments; ReadProcesses reads them back
@@ -130,12 +132,13 @@ start a capture through `ui.Start`, and both choose the default interface with
 and pass the same `*ui.Prefs` to `Start` and `NewSetup`.
 
 Packages depend one way only. `packet` is at the bottom and imports
-nothing of ours; `filter`, `analyze` and `pcapfile` import only `packet`;
-`capture` imports those four. `ui/style` imports nothing of ours,
+nothing of ours; `filter`, `analyze`, `pcapfile` and `blocklist` import
+only `packet`; `capture` imports those five. `ui/style` imports nothing of ours,
 `ui/widget` imports `style`, `packet` and `config`, and `ui` imports
 those and `capture`, `filter`, `pcapfile`, `analyze` (for
 `Reassemble`), `scan` and `oui`. `main` imports `ui`, `capture`,
-`packet`, `config` and `procs`. `config`, `procs`, `scan` and `oui` import nothing of ours, and the capture side (`packet` up to
+`packet`, `config`, `procs` and `blocklist` (it loads the lists once and
+passes them in `capture.Options`, shared by every capture). `config`, `procs`, `scan` and `oui` import nothing of ours, and the capture side (`packet` up to
 `capture`) never imports `ui`, `config` or `procs`; tests aside: a
 package's external tests (`package x_test`) may import packages above it,
 as `pcapfile`'s tests read files back with `capture.OpenFile`, and
@@ -180,8 +183,9 @@ no screen goes in `ui/widget`.
    the pcapng comments `pcapfile.ReadProcesses` found, by packet index in
    the file), its host names (`analyze.HostTable.Observe`), its TCP problem
    and round trip (`TCPTracker.Check`), its DNS answer time
-   (`DNSTracker.Check`), a duplicate IP address (`ARPTable.Check`) and a
-   clear-text password (`CleartextTracker.Check`). They
+   (`DNSTracker.Check`), a duplicate IP address (`ARPTable.Check`), a
+   clear-text password (`CleartextTracker.Check`) and a blocklisted host
+   (`blocklist.Lists.Check`, last, so learned names count). They
    run before the userspace filter, so packets it
    drops still teach names and keep connections whole. File processes are
    matched by index, so when a file has them the whole filter runs in

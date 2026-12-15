@@ -1,6 +1,6 @@
 // The Alerts tab: one list of everything that looks wrong, newest first,
 // so problems don't have to be found tab by tab. Alerts come from what the
-// other tabs count (hosts, ARP, DNS names), so they follow the display
+// other tabs count (hosts, ARP, DNS names, blocklists), so they follow the display
 // filter. Enter shows the packets behind the highlighted alert, or, for a
 // DNS lookup, its name in the DNS tab.
 
@@ -65,8 +65,56 @@ func cleartextKind(p packet.Packet) (string, bool) {
 	return kind, true
 }
 
+// listedStat counts the packets to or from one host on one blocklist:
+// the list, the host (a name or an address), how many, the last one's
+// time, and the last local program seen talking to it.
+type listedStat struct {
+	list, host string
+	count      int
+	last       time.Time
+	process    string
+}
+
+// listedKey returns the key of list and host in totals.listed.
+func listedKey(list, host string) string { return list + " " + host }
+
+// countListed adds packet p to the count of its listed host, if it has
+// one (see packet.Packet.Listed). It returns nothing.
+func (t *totals) countListed(p packet.Packet) {
+	if p.Listed == "" {
+		return
+	}
+	k := listedKey(p.Listed, p.ListedHost)
+	s := t.listed[k]
+	if s == nil {
+		s = &listedStat{list: p.Listed, host: p.ListedHost}
+		t.listed[k] = s
+	}
+	s.count++
+	s.last = p.Time
+	s.process = cmp.Or(p.Process, s.process)
+}
+
+// listLevel returns the alert level of a match on the blocklist called
+// list, from its setting: high unless the setting says info or warn.
+func (m Model) listLevel(list string) alertLevel {
+	for _, b := range m.prefs.Config.Blocklists {
+		if strings.EqualFold(b.ListName(), list) {
+			switch b.Level {
+			case "info":
+				return alertInfo
+			case "warn":
+				return alertWarn
+			}
+		}
+	}
+	return alertHigh
+}
+
 // alerts returns everything that looks wrong in the totals, newest first
 // (then the most serious first):
+//   - traffic to or from a host on a blocklist (the list's level, high
+//     unless set)
 //   - an IP address claimed by more than one MAC address (high)
 //   - a password sent to a host in clear text (high)
 //   - a host with alertTCPTrouble or more TCP problems and resets (warn)
@@ -123,6 +171,14 @@ func (m Model) alerts() []alert {
 			out = append(out, alert{level: alertInfo, when: q.last, host: target, count: q.asked,
 				what: "ARP requests for it, nobody answers", filter: "arp and host " + target, key: "arp " + target})
 		}
+	}
+	for _, s := range m.listed {
+		what := "on blocklist " + s.list
+		if s.process != "" {
+			what += ", talked to by " + s.process
+		}
+		out = append(out, alert{level: m.listLevel(s.list), when: s.last, host: s.host, count: s.count,
+			what: what, filter: "listed " + s.host, key: "listed " + listedKey(s.list, s.host)})
 	}
 	waited := time.Unix(m.procsNow, 0).Add(-alertDNSWait)
 	for k, s := range m.names {

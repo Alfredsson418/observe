@@ -49,3 +49,28 @@ replace addresses in the list (`example.org:443`); turn this off with
 packet's process is kept as a comment, so `observe -r` shows processes
 again. Name the file `.pcap` for classic pcap, without processes. Existing
 files are never overwritten.
+
+## Blocklists
+
+observe can check every packet against lists of known-bad hosts
+(malware, trackers, phishing). It never downloads them: get the files
+yourself and list them under `blocklists` in the settings file:
+
+```jsonc
+"blocklists": [
+  { "path": "~/lists/malware.txt", "name": "malware", "level": "high" }
+]
+```
+
+A file has one entry per line: an IP address, a network (`10.0.0.0/8`), a
+domain (its subdomains match too), a hosts-file line (`0.0.0.0
+bad.example`) or an adblock rule (`||bad.example^`); `#` starts a comment.
+Lines observe doesn't understand are skipped, and the first screen says how
+many and which was first. A list that can't be read stops observe with the
+reason.
+
+A packet matches when a name it asks for (DNS, TLS server name), one of its
+addresses, a name learned for them, or an address or alias a DNS answer
+gives is listed, so a host is caught before its address is known. Its Info
+starts with `[Blocklist NAME: host]`, it shows on the Alerts tab, and the
+filter `listed` (or `listed NAME`) finds such packets.

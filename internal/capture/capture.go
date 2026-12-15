@@ -1,6 +1,7 @@
 // Package capture reads packets from a live interface or a file with
 // libpcap, summarizes them (package packet), adds what following the
-// traffic tells (package analyze) and the process each belongs to, and
+// traffic tells (package analyze), the process each belongs to and the
+// blocklists its hosts are on (package blocklist), and
 // keeps those that pass the capture filter (package filter).
 package capture
 
@@ -13,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/Alfredsson418/observe/internal/analyze"
+	"github.com/Alfredsson418/observe/internal/blocklist"
 	"github.com/Alfredsson418/observe/internal/filter"
 	"github.com/Alfredsson418/observe/internal/packet"
 	"github.com/Alfredsson418/observe/internal/pcapfile"
@@ -34,6 +36,7 @@ type Options struct {
 	Snaplen   int               // live captures: most bytes kept per packet; 0 means packet.DefaultSnaplen
 	Names     *packet.PortNames // names ports in the Proto column; nil names none
 	Processes ProcessFinder     // tags packets with their process; nil tags none
+	Lists     *blocklist.Lists  // tags packets to or from a listed host; nil tags none
 }
 
 // Source is an open capture on one interface, or a pcap file being read.
@@ -49,6 +52,7 @@ type Source struct {
 	dns    *analyze.DNSTracker       // matches DNS answers to queries to time them
 	arp    *analyze.ARPTable         // notices an IP address claimed by two MAC addresses
 	clear  *analyze.CleartextTracker // notices passwords sent in clear text
+	lists  *blocklist.Lists          // known-bad hosts, shared with other captures; nil for none
 	stored map[int]pcapfile.ProcInfo // a file's packet processes, by packet number from 0; nil if none
 	nets   []*net.IPNet              // live: the interface's addresses with their netmasks
 	mac    net.HardwareAddr          // live: the interface's MAC address; nil if it has none
@@ -132,7 +136,7 @@ func OpenFile(path, filter string, opt Options) (*Source, error) {
 	}
 	// A damaged comment section only costs the processes, not the file.
 	stored, _ := pcapfile.ReadProcesses(path)
-	s := &Source{name: path, filter: filter, file: true, names: opt.Names, procs: opt.Processes, stored: stored, hosts: analyze.NewHostTable(), tcp: analyze.NewTCPTracker(), dns: analyze.NewDNSTracker(), arp: analyze.NewARPTable(), clear: analyze.NewCleartextTracker(), handle: h, link: h.LinkType(), done: make(chan struct{})}
+	s := &Source{name: path, filter: filter, file: true, names: opt.Names, procs: opt.Processes, lists: opt.Lists, stored: stored, hosts: analyze.NewHostTable(), tcp: analyze.NewTCPTracker(), dns: analyze.NewDNSTracker(), arp: analyze.NewARPTable(), clear: analyze.NewCleartextTracker(), handle: h, link: h.LinkType(), done: make(chan struct{})}
 	if err := s.setFilter(filter); err != nil {
 		h.Close()
 		return nil, err
@@ -163,7 +167,7 @@ func Open(iface, filter string, opt Options) (*Source, error) {
 		}
 		return nil, errors.New(msg)
 	}
-	s := &Source{name: iface, filter: filter, names: opt.Names, procs: opt.Processes, hosts: analyze.NewHostTable(), tcp: analyze.NewTCPTracker(), dns: analyze.NewDNSTracker(), arp: analyze.NewARPTable(), clear: analyze.NewCleartextTracker(), nets: deviceNetworks(iface), mac: interfaceMAC(iface), handle: h, link: h.LinkType(), done: make(chan struct{})}
+	s := &Source{name: iface, filter: filter, names: opt.Names, procs: opt.Processes, lists: opt.Lists, hosts: analyze.NewHostTable(), tcp: analyze.NewTCPTracker(), dns: analyze.NewDNSTracker(), arp: analyze.NewARPTable(), clear: analyze.NewCleartextTracker(), nets: deviceNetworks(iface), mac: interfaceMAC(iface), handle: h, link: h.LinkType(), done: make(chan struct{})}
 	if err := s.setFilter(filter); err != nil {
 		h.Close()
 		return nil, err
@@ -253,6 +257,8 @@ func (s *Source) Run(out chan<- packet.Packet) {
 		s.dns.Check(&p)          // and to see every query
 		s.arp.Check(&p)          // and every address claimed
 		s.clear.Check(&p, pkt)   // and every login
+		src, dst := packet.Addrs(pkt)
+		s.lists.Check(&p, src, dst) // after the names are learned
 		if !s.keep.Match(p) {
 			continue
 		}

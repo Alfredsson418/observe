@@ -19,7 +19,9 @@ import (
 // "pid N", "problem" (packets with a TCP problem) or "problem WORDS"
 // (whose problem contains WORDS, any case, e.g. "problem retrans"), and
 // "protocol NAME" (packets whose Proto column is NAME, any case, e.g.
-// "protocol dns"; BPF's own "proto" is left alone), and "after TIME" and
+// "protocol dns"; BPF's own "proto" is left alone), "listed" (packets to
+// or from a host on a blocklist) or "listed NAME" (on the list NAME, or
+// with the listed host NAME, any case), and "after TIME" and
 // "before TIME" (packets at or after, or before, a time; see
 // parseTimeSpec). A filter without them is handed to libpcap whole, exactly as
 // typed. A filter with them is split at and/or/not and parentheses; each
@@ -27,15 +29,15 @@ import (
 // ("port 80 or port 443", not "port 80 or 443").
 
 // usesExtras matches filters that need the expression parser.
-var usesExtras = regexp.MustCompile(`(?i)(^|[\s(!])(process|pid|problem|protocol|after|before)(\s|\)|$)`)
+var usesExtras = regexp.MustCompile(`(?i)(^|[\s(!])(process|pid|problem|protocol|listed|after|before)(\s|\)|$)`)
 
 // expr is one node of a parsed filter.
 type expr struct {
-	op   string  // "or", "and", "not", "bpf", "process", "pid", "problem", "protocol", "after" or "before"
+	op   string  // "or", "and", "not", "bpf", "process", "pid", "problem", "protocol", "listed", "after" or "before"
 	kids []*expr // operands of or, and, not
 	text string  // the BPF text of a "bpf" leaf
 	bpf  *pcap.BPF
-	name string // lowercased, for "process", "problem" ("" for any problem) and "protocol"
+	name string // lowercased, for "process", "problem" ("" for any problem), "protocol" and "listed" ("" for any list)
 	pid  int
 	when timeSpec  // the time of "after" and "before", as typed
 	at   time.Time // that time, once the capture's start is known (see resolve)
@@ -222,6 +224,11 @@ func (p *parser) primitive() (*expr, error) {
 			return nil, fmt.Errorf(`"protocol" needs a name from the Proto column, e.g. protocol dns`)
 		}
 		return &expr{op: "protocol", name: strings.ToLower(name)}, nil
+	case "listed":
+		if len(words) > 2 {
+			return nil, fmt.Errorf(`"listed" takes one list or host name, e.g. listed malware`)
+		}
+		return &expr{op: "listed", name: strings.ToLower(strings.Join(words[1:], ""))}, nil
 	case "after", "before":
 		op := strings.ToLower(words[0])
 		ts, err := parseTimeSpec(strings.Join(words[1:], " "))
@@ -250,6 +257,8 @@ func (e *expr) match(p packet.Packet) bool {
 		return p.Problem != "" && strings.Contains(strings.ToLower(p.Problem), e.name)
 	case "protocol":
 		return strings.EqualFold(p.Proto, e.name)
+	case "listed":
+		return p.Listed != "" && (e.name == "" || strings.EqualFold(p.Listed, e.name) || strings.EqualFold(p.ListedHost, e.name))
 	case "after":
 		return !p.Time.Before(e.at)
 	case "before":
@@ -290,7 +299,7 @@ func (e *expr) resolve(start time.Time) {
 // pid, problem, protocol or a time), so libpcap can't run it whole.
 func (e *expr) userspace() bool {
 	switch e.op {
-	case "process", "pid", "problem", "protocol", "after", "before":
+	case "process", "pid", "problem", "protocol", "listed", "after", "before":
 		return true
 	}
 	for _, k := range e.kids {
@@ -304,7 +313,8 @@ func (e *expr) userspace() bool {
 // kernel returns BPF that lets through at least every packet e passes, for
 // the kernel to drop the rest early, or "" if every packet must be checked
 // by match. Parts of an "and" that are plain BPF qualify; anything that
-// depends on a process, a TCP problem, a protocol name or a time doesn't.
+// depends on a process, a TCP problem, a protocol name, a blocklist or a
+// time doesn't.
 func (e *expr) kernel() string {
 	if !e.userspace() {
 		return e.bpfText()

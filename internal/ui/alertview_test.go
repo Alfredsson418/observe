@@ -8,6 +8,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"github.com/Alfredsson418/observe/internal/config"
 	"github.com/Alfredsson418/observe/internal/packet"
 )
 
@@ -139,5 +140,41 @@ func TestShowAlert(t *testing.T) {
 	got := pick("dns slow.example A")
 	if got.mode != modeNames || got.nameKeys[got.nameList.Cursor()] != "slow.example A" {
 		t.Errorf("enter on a DNS alert should pick its name in the DNS tab, got mode %v", got.mode)
+	}
+}
+
+// TestListedAlerts checks alerts for listed hosts: one per list and host,
+// counted, at the list's level (high when not set), naming the program,
+// and enter filters to the host's packets.
+func TestListedAlerts(t *testing.T) {
+	cfg := config.Default()
+	cfg.Blocklists = []config.Blocklist{{Path: "/lists/ads.txt", Level: "warn"}, {Path: "/lists/malware.txt"}}
+	ch := make(chan packet.Packet, 10)
+	m := New(newFakeSource("test0", ""), ch, &Prefs{Config: cfg, Warning: "blocklist ads: skipped 2 lines"})
+	m = send(m, tea.WindowSizeMsg{Width: 140, Height: 30})
+	if line := lastLine(m); !containsAll(line, "blocklist ads: skipped 2 lines", "q quit") || m.prefs.Warning != "" {
+		t.Errorf("warning not shown once: %q", line)
+	}
+	base := time.Unix(1_700_000_000, 0)
+	for i, l := range []struct{ list, host, process string }{
+		{"ads", "tracker.example", ""}, {"ads", "tracker.example", "chrome"}, {"malware", "203.0.113.7", "curl"},
+	} {
+		ch <- packet.Packet{No: i + 1, Time: base.Add(time.Duration(i) * time.Second), Length: 60,
+			Listed: l.list, ListedHost: l.host, Process: l.process, Data: []byte{1}}
+	}
+	m = toTab(t, send(m, tickMsg{}), modeAlerts)
+	if len(m.alertRows) != 2 {
+		t.Fatalf("alerts %+v", m.alertRows)
+	}
+	mal, ads := m.alertRows[0], m.alertRows[1] // newest first
+	if mal.level != alertHigh || mal.host != "203.0.113.7" || mal.what != "on blocklist malware, talked to by curl" {
+		t.Errorf("malware alert %+v", mal)
+	}
+	if ads.level != alertWarn || ads.count != 2 || ads.what != "on blocklist ads, talked to by chrome" {
+		t.Errorf("ads alert %+v", ads)
+	}
+	m = send(m, key("down"), key("enter"))
+	if m.mode != modeNormal || m.filter.String() != "listed tracker.example" || len(m.shown) != 2 {
+		t.Errorf("enter: mode %d, filter %q, shown %d", m.mode, m.filter.String(), len(m.shown))
 	}
 }

@@ -11,6 +11,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
+	"github.com/Alfredsson418/observe/internal/blocklist"
 	"github.com/Alfredsson418/observe/internal/capture"
 	"github.com/Alfredsson418/observe/internal/config"
 	"github.com/Alfredsson418/observe/internal/packet"
@@ -61,12 +62,13 @@ func main() {
 	if *filter == "" && flag.NArg() > 0 {
 		*filter = strings.Join(flag.Args(), " ")
 	}
-	live := func() capture.Options { return liveOptions(prefs, *snaplen) }
+	lists := loadLists(prefs)
+	live := func() capture.Options { return liveOptions(prefs, lists, *snaplen) }
 	var src *capture.Source
 	var err error
 	if *file != "" {
 		// A file doesn't say which process sent a packet: no watcher.
-		src, err = capture.OpenFile(*file, *filter, capture.Options{Names: portNames(prefs)})
+		src, err = capture.OpenFile(*file, *filter, capture.Options{Names: portNames(prefs), Lists: lists})
 	} else {
 		if *iface == "" {
 			if *iface, err = capture.DefaultDevice(); err != nil {
@@ -109,6 +111,27 @@ func loadPrefs(path string) *ui.Prefs {
 	return &ui.Prefs{Config: cfg, Path: path}
 }
 
+// loadLists reads the blocklists the settings in prefs name, for every
+// capture to share. Lines it doesn't understand are skipped, and the
+// warnings about them go in prefs for the packet view to show. It returns
+// nil when there are no lists, and exits with status 1, saying how to fix
+// it, if a list can't be read.
+func loadLists(prefs *ui.Prefs) *blocklist.Lists {
+	if len(prefs.Config.Blocklists) == 0 {
+		return nil
+	}
+	var files []blocklist.File
+	for _, b := range prefs.Config.Blocklists {
+		files = append(files, blocklist.File{Name: b.ListName(), Path: b.File()})
+	}
+	lists, warnings, err := blocklist.Load(files)
+	if err != nil {
+		fail(fmt.Errorf("%w\nfix or remove it under blocklists in %s", err, prefs.Path))
+	}
+	prefs.Warning = strings.Join(warnings, "; ")
+	return lists
+}
+
 // portNames returns the port names captures use: the port_names setting in
 // prefs, which wins, and the system's services database.
 func portNames(prefs *ui.Prefs) *packet.PortNames {
@@ -142,9 +165,10 @@ func processes() capture.ProcessFinder {
 }
 
 // liveOptions returns the options for a live capture: up to snaplen bytes
-// per packet, port names from prefs, and packets tagged with their process.
-func liveOptions(prefs *ui.Prefs, snaplen int) capture.Options {
-	return capture.Options{Snaplen: snaplen, Names: portNames(prefs), Processes: processes()}
+// per packet, port names from prefs, and packets tagged with their process
+// and with the blocklists lists their hosts are on.
+func liveOptions(prefs *ui.Prefs, lists *blocklist.Lists, snaplen int) capture.Options {
+	return capture.Options{Snaplen: snaplen, Names: portNames(prefs), Processes: processes(), Lists: lists}
 }
 
 // liveOpener returns the setup screen's way of starting a capture: a live
@@ -168,7 +192,7 @@ func runSetup(prefs *ui.Prefs) {
 	if err != nil {
 		fail(err)
 	}
-	run(ui.NewSetup(devs, liveOpener(liveOptions(prefs, packet.DefaultSnaplen)), prefs))
+	run(ui.NewSetup(devs, liveOpener(liveOptions(prefs, loadLists(prefs), packet.DefaultSnaplen)), prefs))
 }
 
 // run shows model m full-screen, with mouse wheel events, until the user

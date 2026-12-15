@@ -1,5 +1,5 @@
 // Package filter compiles observe's filters: BPF plus "process NAME",
-// "pid N", "problem [WORDS]", "protocol NAME", and "after TIME" and
+// "pid N", "problem [WORDS]", "protocol NAME", "listed [NAME]", and "after TIME" and
 // "before TIME" (see expr.go), terms BPF can't express
 // because packets don't carry them. A Filter matches packets in memory,
 // and gives the plain BPF part to hand to the kernel.

@@ -55,7 +55,7 @@ Live capture needs root, or Wireshark's ChmodBPF on macOS.
 | DNS | names looked up, their answers and answer times |
 | Traffic | bytes or packets per second over time, with problem marks, over traffic per protocol |
 | Map | the local network and the internet around the gateway, each host's open ports, port scans, trace routes and finding quiet hosts |
-| Alerts | everything that looks wrong: duplicate addresses, clear-text passwords, TCP trouble, failed DNS, new devices |
+| Alerts | everything that looks wrong: blocklisted hosts, duplicate addresses, clear-text passwords, TCP trouble, failed DNS, new devices |
 
 `←`/`→` switch tabs and `esc` goes back to Packets. On every tab, `enter`
 filters the packet list to the selected row, and `/` and `o` set the display
@@ -93,6 +93,7 @@ Filters use [BPF syntax](https://biot.com/capstats/bpf.html) (`udp port 53`,
 - `process NAME` and `pid N`: traffic of a program on this machine
 - `problem [WORDS]`: packets with a TCP or ARP problem
 - `protocol NAME`: packets whose Proto column is NAME
+- `listed [NAME]`: packets to or from a host on a blocklist (see [docs/analysis.md](docs/analysis.md#blocklists))
 - `after TIME`, `before TIME`: packets in a time range (`after 14:03`, `before +90s`)
 
 The capture filter decides what is captured; the display filter (`/`) only
@@ -101,4 +102,4 @@ hides rows. See [docs/filters.md](docs/filters.md).
 ## More
 
 - [docs/settings.md](docs/settings.md): the options popup, the settings file, colours, memory and the disk cache
-- [docs/analysis.md](docs/analysis.md): processes, TCP problems, host names and saving
+- [docs/analysis.md](docs/analysis.md): processes, TCP problems, host names, blocklists and saving

@@ -29,7 +29,8 @@ type totals struct {
 	timeline *timeline            // per second, for the Traffic tab
 	hosts    map[string]*hostStat // by IP address, for the Map and Alerts tabs
 	macs     macIPs
-	arp      map[string]*arpAsk // ARP requests by the address asked for
+	arp      map[string]*arpAsk     // ARP requests by the address asked for
+	listed   map[string]*listedStat // packets to or from listed hosts, by list and host (listedKey)
 
 	// allActivity is all traffic's last minute, for the Traffic tab's All
 	// row; protoTimelines counts the protocols given a timeline.
@@ -44,7 +45,7 @@ type totals struct {
 func newTotals() totals {
 	return totals{procs: map[string]*procStat{}, convs: map[string]*convStat{},
 		protos: map[string]*protoStat{}, names: map[string]*nameStat{}, timeline: &timeline{},
-		hosts: map[string]*hostStat{}, macs: macIPs{}, arp: map[string]*arpAsk{}}
+		hosts: map[string]*hostStat{}, macs: macIPs{}, arp: map[string]*arpAsk{}, listed: map[string]*listedStat{}}
 }
 
 // count adds packet p to every total. It returns nothing.
@@ -55,6 +56,7 @@ func (t *totals) count(p packet.Packet) {
 	t.countName(p)
 	t.countTraffic(p)
 	t.countHosts(p)
+	t.countListed(p)
 	if t.start.IsZero() || p.Time.Before(t.start) {
 		t.start = p.Time
 	}

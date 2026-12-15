@@ -35,6 +35,8 @@ type Packet struct {
 	TTL        uint8         // IPv4 TTL or IPv6 hop limit; 0 if not IP
 	Flags      string        // TCP flags, e.g. "SYN,ACK"; "" if not TCP
 	Problem    string        // problem found, e.g. "Retransmission" (see analyze.TCPTracker) or ProblemCleartext; "" if none
+	Listed     string        // the blocklist one of its hosts is on (see blocklist.Lists.Check); "" if none
+	ListedHost string        // that host, a name or an address; "" if none
 	RTT        time.Duration // TCP: time since the data this packet acknowledges was seen; 0 if none
 	DNS        *DNSInfo      // DNS: what it asks and answers; nil for other packets
 	ARP        *ARPInfo      // ARP: who asks for or tells which address; nil for other packets

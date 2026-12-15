@@ -112,7 +112,47 @@ type Config struct {
 	Rules      []Rule            `json:"colour_rules"` // first match wins
 	PortNames  map[uint16]string `json:"port_names"`   // names that beat /etc/services
 	Scan       Scan              `json:"scan"`         // port scans from the Map tab
+	Blocklists []Blocklist       `json:"blocklists"`   // files of known-bad hosts, checked in order
 }
+
+// Blocklist is one file of known-bad hosts the user downloaded: where it
+// is, what alerts and the "listed" filter call it, and how serious a
+// match is.
+type Blocklist struct {
+	Path  string `json:"path"`  // the file; a leading ~/ is the home directory
+	Name  string `json:"name"`  // "" for the file's name without its extension
+	Level string `json:"level"` // "info", "warn" or "high"; "" for high
+}
+
+// ListName returns what b is called: its name, or else its file's name
+// without the extension.
+func (b Blocklist) ListName() string {
+	if b.Name != "" {
+		return b.Name
+	}
+	base := filepath.Base(b.Path)
+	return strings.TrimSuffix(base, filepath.Ext(base))
+}
+
+// File returns b's path with a leading ~/ replaced by the home directory
+// of the user who ran observe (the one behind sudo, as for Path). It
+// returns the path as it is if there is no ~/ or no home is found.
+func (b Blocklist) File() string {
+	rest, ok := strings.CutPrefix(b.Path, "~/")
+	if !ok {
+		return b.Path
+	}
+	if u := sudoUser(); u != nil {
+		return filepath.Join(u.HomeDir, rest)
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		return filepath.Join(home, rest)
+	}
+	return b.Path
+}
+
+// BlocklistLevels are the alert levels a blocklist may have.
+var BlocklistLevels = []string{"info", "warn", "high"}
 
 // Default returns the default settings from default.jsonc. It panics if
 // that file is broken, which the tests rule out.
@@ -328,6 +368,22 @@ func (c Config) Validate(known Known) error {
 	}
 	if err := c.Scan.check(known.Ports); err != nil {
 		return err
+	}
+
+	lists := map[string]bool{}
+	for _, b := range c.Blocklists {
+		name := b.ListName()
+		switch {
+		case b.Path == "":
+			return errors.New(`blocklists: each list needs a "path" to its file`)
+		case lists[strings.ToLower(name)]:
+			return fmt.Errorf("blocklists: two lists are called %q; give one a different \"name\"", name)
+		case strings.ContainsAny(name, " \t()\""):
+			return fmt.Errorf("blocklists: list name %q can't have spaces, quotes or parentheses (filters use it)", name)
+		case b.Level != "" && !slices.Contains(BlocklistLevels, b.Level):
+			return fmt.Errorf("blocklists: %s has level %q; use %s", name, b.Level, strings.Join(BlocklistLevels, ", "))
+		}
+		lists[strings.ToLower(name)] = true
 	}
 
 	if len(c.Palette) == 0 {

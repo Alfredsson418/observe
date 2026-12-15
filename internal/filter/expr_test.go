@@ -160,3 +160,30 @@ func TestProtocolFilter(t *testing.T) {
 		t.Errorf("BPF's proto should stay plain BPF (%v)", err)
 	}
 }
+
+// TestListedFilter checks "listed" alone, by list name and by listed
+// host, any case, and that it runs in userspace only.
+func TestListedFilter(t *testing.T) {
+	tcp, dns := packettest.Sample(t)
+	tcp.Listed, tcp.ListedHost = "malware", "93.184.216.34"
+	for expr, want := range map[string][2]bool{
+		"listed":                  {true, false},
+		"listed Malware":          {true, false},
+		"listed 93.184.216.34":    {true, false},
+		"listed ads":              {false, false},
+		"not listed":              {false, true},
+		"listed and tcp port 443": {true, false},
+	} {
+		f, err := New(expr, layers.LinkTypeEthernet)
+		if err != nil {
+			t.Errorf("%q: %v", expr, err)
+			continue
+		}
+		if got := [2]bool{f.Match(tcp), f.Match(dns)}; got != want || !f.Userspace() {
+			t.Errorf("%q: got %v, want %v (userspace %v)", expr, got, want, f.Userspace())
+		}
+	}
+	if _, err := New("listed a b", layers.LinkTypeEthernet); err == nil {
+		t.Error(`"listed a b" should not compile`)
+	}
+}

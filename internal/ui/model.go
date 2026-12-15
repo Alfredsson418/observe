@@ -248,6 +248,10 @@ func New(src Source, in <-chan packet.Packet, prefs *Prefs) Model {
 	m.diskCache = m.prefs.Config.DiskCache
 	m.scanForm, m.scans, m.traces = newScanForm(m.prefs.Config.Scan), map[string]*scanRun{}, map[string]*traceRun{}
 	m.startCache()
+	if m.prefs.Warning != "" {
+		m.notice, m.noticeErr = m.prefs.Warning+" · q quit", true
+		m.prefs.Warning = "" // shown once
+	}
 	return m
 }
 

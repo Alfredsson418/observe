@@ -20,6 +20,9 @@ type Prefs struct {
 	Path   string // the config file to save changes to; "" means don't save
 	// CacheDir is where disk caches go; "" means pcapfile.DefaultCacheDir.
 	CacheDir string
+	// Warning is a problem found while loading, such as blocklist lines
+	// that were skipped, for the first packet view to show once; "" if none.
+	Warning string
 }
 
 // KnownIDs returns the ids the settings file may use for classes of

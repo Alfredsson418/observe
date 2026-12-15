@@ -159,6 +159,19 @@
   // rules in the popup, or here.
   "colour_rules": [],
 
+  // Lists of known-bad hosts (malware, trackers, phishing) to check every
+  // packet against. observe never downloads them: get the files yourself
+  // and list them here, checked in order, e.g.
+  //   { "path": "~/lists/malware.txt", "name": "malware", "level": "high" }
+  // A file has one entry per line: an IP address, a network
+  // ("10.0.0.0/8"), a domain (its subdomains match too), a hosts-file line
+  // ("0.0.0.0 bad.example") or an adblock rule ("||bad.example^"); # starts
+  // a comment. "name" defaults to the file's name without its extension;
+  // "level" is the alert level of a match: "info", "warn" or "high" (the
+  // default). Matches show on the Alerts tab, and the filter "listed" (or
+  // "listed NAME") finds their packets.
+  "blocklists": [],
+
   // Names for ports that win over /etc/services, whose names are less useful
   // in a packet list (53 is "domain" there). Names here show in the Proto
   // column, so "protocol" colour rules can match them. Listing port_names replaces this whole list.

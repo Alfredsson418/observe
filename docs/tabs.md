@@ -173,6 +173,7 @@ Everything that looks wrong, newest first, coloured by how serious it is
 
 | Level | Alert |
 | --- | --- |
+| list's level (high unless set) | traffic to or from a host on a [blocklist](analysis.md#blocklists) |
 | high | an IP address claimed by more than one MAC address |
 | high | a password sent to a host in clear text |
 | warn | a host with 10 or more TCP problems and resets |

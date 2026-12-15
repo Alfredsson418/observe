@@ -10,6 +10,8 @@ Both filters use [BPF syntax](https://biot.com/capstats/bpf.html):
 | `problem` | packets with a [TCP problem](analysis.md#tcp-problems), a duplicate IP address in ARP or a [clear-text password](analysis.md#clear-text-passwords) |
 | `problem WORDS` | problems containing the words: `problem dup ack` |
 | `protocol NAME` | packets whose Proto column is NAME, any case: `protocol dns` |
+| `listed` | packets to or from a host on a [blocklist](analysis.md#blocklists) |
+| `listed NAME` | the same, on the list NAME or for the listed host NAME: `listed malware`, `listed bad.example` |
 | `after TIME` | packets at or after TIME |
 | `before TIME` | packets before TIME |
 

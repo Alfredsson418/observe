@@ -2,12 +2,18 @@ package capture
 
 import (
 	"net"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/Alfredsson418/observe/internal/blocklist"
 	"github.com/Alfredsson418/observe/internal/packet"
 	"github.com/Alfredsson418/observe/internal/packet/packettest"
 	"github.com/google/gopacket"
+	"github.com/google/gopacket/layers"
+	"github.com/google/gopacket/pcapgo"
 )
 
 // fakeFinder is a ProcessFinder that knows one local IP and which process
@@ -110,5 +116,46 @@ func TestFileCantSend(t *testing.T) {
 	s := &Source{file: true}
 	if err := s.WritePacket([]byte{1}); err == nil {
 		t.Error("a file capture should refuse to send")
+	}
+}
+
+// TestFileTagsListed checks that a capture tags packets whose hosts are on
+// its blocklists, and that "listed" works as a capture filter: a file with
+// the sample TCP packet (to 93.184.216.34) and DNS query (for
+// example.com), read with only the DNS name listed, keeps just the query.
+func TestFileTagsListed(t *testing.T) {
+	tcp, dns := packettest.Sample(t)
+	path := filepath.Join(t.TempDir(), "two.pcap")
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := pcapgo.NewWriter(f)
+	if err := w.WriteFileHeader(65535, layers.LinkTypeEthernet); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []packet.Packet{tcp, dns} {
+		ci := gopacket.CaptureInfo{Timestamp: time.Unix(1_700_000_000, 0), CaptureLength: len(p.Data), Length: len(p.Data)}
+		if err := w.WritePacket(ci, p.Data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.Close()
+
+	lists := blocklist.New()
+	lists.Add("test", strings.NewReader("example.com\n"))
+	src, err := OpenFile(path, "listed", Options{Lists: lists})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := make(chan packet.Packet, 10)
+	src.Run(out)
+	var got []packet.Packet
+	for p := range out {
+		got = append(got, p)
+	}
+	if len(got) != 1 || got[0].Listed != "test" || got[0].ListedHost != "example.com" ||
+		!strings.HasPrefix(got[0].Info, "[Blocklist test: example.com] ") {
+		t.Fatalf("got %+v", got)
 	}
 }

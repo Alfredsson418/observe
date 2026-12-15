@@ -11,7 +11,7 @@ is done for TCP packets held in memory. Still to do:
   a long connection doesn't lose its start.
 - UDP "streams", as datagrams in order.
 
-## 4. Alert rules
+## 2. Alert rules
 
 **What for:** to be told when traffic breaks what the user expects of
 their own network, e.g. "ssh only goes to the local network" or "nothing
@@ -34,32 +34,7 @@ talks to the printer but the laptop".
   the other alerts, so they follow the display filter and `c` clears them.
 - Rules only read packets: they never block or drop traffic.
 
-## 5. Blocklists
-
-**What for:** to catch traffic to known-bad hosts (malware, trackers,
-phishing) by name or address, which a fixed list does better than rules
-or machine learning.
-
-**Shows:**
-- `blocklists` in the settings: paths of files the user downloads
-  themselves, each with a level. A match is an alert on the Alerts tab
-  naming the host, the list and the process; `enter` filters to it.
-- A filter term, `listed [NAME]`, for packets to or from listed hosts.
-
-**How:**
-- Read the common formats: one IP address, network (CIDR) or domain per
-  line, and hosts files (`0.0.0.0 bad.example`). A domain matches its
-  subdomains. Skip comments and say which line is wrong.
-- Load the files in `main` and pass the lists in (to `ui.Start`, and on to
-  `capture` for the filter term), like `packet.PortNames`; no package-level
-  state. Match addresses, DNS questions and answers, and TLS SNI, so a
-  host is caught even before its address is known.
-- Look-ups must stay cheap at high packet rates: a map for domains
-  (checking each parent), and sorted ranges for networks.
-- observe never downloads the lists, so it stays passive; the docs point
-  to a few well-known ones.
-
-## 6. Unusual traffic (machine learning)
+## 3. Unusual traffic (machine learning)
 
 **What for:** to spot malicious or odd traffic that no fixed rule catches,
 such as beaconing to a command server, data leaving at odd hours, a scan
